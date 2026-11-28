@@ -71,9 +71,11 @@ try {
 
   $anadidas = 0; $completadas = 0; $yaEstaban = 0; $anteriores = 0; $fechas = @()
   foreach ($r in $filas) {
-    if (-not $Todo -and $ultimoDia -ne $null -and $r.fecha -lt $ultimoDia) { $anteriores++; continue }
     $k = $r.fecha + '|' + ([string]$r.portero).Trim().ToLower()
     $body = $lo.DataBodyRange
+    # Filas nuevas: solo desde el último día con RPE. Completar huecos de una fila que ya existe vale para cualquier día
+    # (p. ej., «Sesión del día» enviada con retraso para una sesión cuya fila de RPE ya estaba).
+    if (-not $mapa.ContainsKey($k) -and -not $Todo -and $ultimoDia -ne $null -and $r.fecha -lt $ultimoDia) { $anteriores++; continue }
     if ($mapa.ContainsKey($k)) {
       $i = $mapa[$k]; $huecos = 0
       foreach ($kv in $campos.GetEnumerator()) {
