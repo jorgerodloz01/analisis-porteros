@@ -120,12 +120,3 @@ Opcional: `wellness/config.json` con `{ "libro": "...", "porteros": ["..."], "al
 
 `monitorizacion/generar_excel.py ORIGEN.xlsx DESTINO.xlsx` genera el Excel limpio (PANEL, EQUIPO, WELLNESS, CARGA, CMJ, DROP JUMP, ABALAKOV, FUERZA, AJUSTES) con los datos del anterior. `monitorizacion/verificar.py` lo recalcula con LibreOffice y comprueba readiness, z, carga, monotonía, CMJ, Δ y SWC frente a los mismos cálculos en Python. Diseño y decisiones: `docs/superpowers/specs/2026-11-28-excel-monitorizacion-design.md`. El robot de Tally busca `tblWellness` y `tblCarga` en cualquier hoja.
 
-## 9. Reel de tarea para Instagram (`reels/`)
-
-De un clip de la cámara a un reel 1080×1920 con la marca, más `portada.png` y `texto-post.txt`, con el ffmpeg que ya usa la herramienta de vídeo.
-
-1. Doble clic en **Nuevo reel.cmd**: crea `Videos\REELS\<fecha> <nombre>` con `tarea.txt` y lo abre.
-2. Copia el clip a esa carpeta y rellena `tarea.txt`: título, objetivo, reglas, claves y los tramos (`inicio-fin`, encuadre `izquierda | centro | derecha | 45%`, `lento` opcional; el primero es el gancho).
-3. Arrastra la carpeta encima de **Crear reel.cmd**.
-
-Recorte vertical 9:16 del plano horizontal (con 4K queda a 1215×2160), panel oscuro con barra azul para títulos y tarjetas, textos dentro de la zona segura (marca a 292 px, tarjetas por encima de 1232 px) y portada con el título centrado en la franja 3:4 del perfil. Fuentes Inter incluidas (licencia OFL en `reels/fuentes`). Pruebas: `node --test tests/reels-tarea.test.js`.
