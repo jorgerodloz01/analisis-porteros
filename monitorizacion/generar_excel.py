@@ -35,6 +35,19 @@ FUERZA_COLS = ['Fecha', 'Portero', 'Microciclo', 'Ejercicio', 'Carga (kg)', 'Rep
 
 FILA_CAB = 4  # fila (1-based) de la cabecera de cada tabla; los datos empiezan en la 5
 
+PARAMS = [
+    ('Readiness · z ámbar', None, 'zAmbar', -0.5, 'Por debajo de este z (frente a su propia media), aviso ámbar.'),
+    ('Readiness · z rojo', None, 'zRojo', -1.0, 'Por debajo de este z, aviso rojo.'),
+    ('Readiness · días de referencia', None, 'DiasRef', 28, 'Días anteriores con los que se calcula su media y su DE.'),
+    ('Saltos · días de la línea base', 'Saltos · registros de la línea base', 'NBase', 3,
+     'La línea base es la media de sus primeros N días de test (con todos los intentos de cada día).'),
+    ('Saltos · factor SWC (× DE)', None, 'FactorSWC', 0.2, 'SWC = factor × DE de sus saltos de la temporada.'),
+    ('Saltos · validez del test (días)', None, 'DiasValidez', 14,
+     'Un test más antiguo se sigue viendo, pero no cuenta para el Estado ni se colorea.'),
+    ('Wellness · ítem en rojo desde', None, 'ItemRojo', 4, 'Un ítem con esta puntuación o peor (1-5) sale como aviso aunque el readiness sea bueno.'),
+    ('Wellness · horas de sueño mínimas', None, 'HorasMin', 6, 'Dormir menos de estas horas también sale como aviso.'),
+]
+
 
 def col(n):  # 1 → A
     s = ''
@@ -49,9 +62,9 @@ def rng(hoja, letra):
     return f"{h}!${letra}${FILA_CAB + 1}:${letra}${FIN}"
 
 
-W = {k: rng('WELLNESS', l) for k, l in zip('A B C D E F G H I J K L'.split(), 'A B C D E F G H I J K L'.split())}
+W = {k: rng('WELLNESS', k) for k in 'ABCDEFGHIJKLM'}
 C = {k: rng('CARGA', k) for k in 'ABCDEFGHI'}
-J = {k: rng('CMJ', k) for k in 'ABCDE'}
+J = {k: rng('CMJ', k) for k in 'ABCDEOPQRST'}  # O-T: columnas auxiliares ocultas (ruido y día de test)
 DJ = {k: rng('DROP JUMP', k) for k in 'ABDE'}
 AB = {k: rng('ABALAKOV', k) for k in 'ABD'}
 
@@ -92,6 +105,15 @@ def leer_origen(ruta):
         'tipos': lista(cab.get('TIPOS DE SESIÓN', 4)),
         'ejercicios': lista(cab.get('EJERCICIOS', 6)),
     }
+    c_portero, c_activo = cab.get('PORTEROS', 1), cab.get('ACTIVO')
+    listas['activos'] = {hoja.cell(r, c_portero).value: hoja.cell(r, c_activo).value for r in range(2, 40)
+                         if c_activo and hay(hoja.cell(r, c_portero).value)}
+    listas['params'] = {}
+    if 'PARÁMETRO' in cab and 'VALOR' in cab:
+        for r in range(2, 30):
+            et, v = hoja.cell(r, cab['PARÁMETRO']).value, hoja.cell(r, cab['VALOR']).value
+            if hay(et) and isinstance(v, (int, float)):
+                listas['params'][et] = v
     # porteros que aparecen en los datos y no en la lista
     for p in [f[1] for f in wellness + cmj + dj + ab] + [f[2] for f in carga]:
         if p and p not in listas['porteros']:
@@ -125,7 +147,8 @@ def cabecera_hoja(L, ws, titulo, nota, ancho_cols):
     ws.set_row(2, 8)
 
 
-def hoja_datos(L, nombre, tabla, cols, filas, calc_cols, anchos, nota, fmts_col=None, validaciones=None):
+def hoja_datos(L, nombre, tabla, cols, filas, calc_cols, anchos, nota, fmts_col=None, validaciones=None, ocultas=0):
+    """ocultas: cuántas de las últimas columnas calculadas son auxiliares (se ocultan)."""
     ws = L.wb.add_worksheet(nombre)
     cabecera_hoja(L, ws, nombre if nombre != 'CARGA' else 'CARGA INTERNA (sRPE)', nota, anchos)
     fmts_col = fmts_col or {}
@@ -138,9 +161,11 @@ def hoja_datos(L, nombre, tabla, cols, filas, calc_cols, anchos, nota, fmts_col=
         elif h in fmts_col:
             c['format'] = L.fmt(**fmts_col[h])
         columnas.append(c)
-    for h, formula, f in calc_cols:
+    for i, (h, formula, f) in enumerate(calc_cols):
+        aux = i >= len(calc_cols) - ocultas
         columnas.append({'header': h, 'formula': formula, 'format': L.fmt(**f),
-                         'header_format': L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY_2, text_wrap=True, align='center')})
+                         'header_format': L.fmt(bold=True, font_color='#FFFFFF', bg_color='#8A94A6' if aux else NAVY_2,
+                                                text_wrap=True, align='center')})
     n = max(1, len(filas))
     datos = [[(v.date() if isinstance(v, dt.datetime) else v) for v in f] + [None] * len(calc_cols) for f in filas] or None
     primera = FILA_CAB - 1
@@ -163,7 +188,32 @@ def hoja_datos(L, nombre, tabla, cols, filas, calc_cols, anchos, nota, fmts_col=
     for v in validaciones or []:
         letra, opciones = v
         ws.data_validation(f'{letra}{FILA_CAB + 1}:{letra}{FIN}', opciones)
+    if ocultas:
+        ws.set_column(len(columnas) - ocultas, len(columnas) - 1, 10, None, {'hidden': True})
     return ws
+
+
+def item_en_rojo():
+    """Columna calculada de tblWellness: ítems con ItemRojo o peor y horas de sueño por debajo de HorasMin."""
+    t = lambda c: f'tblWellness[@[{c}]]'
+    partes = [f'IF(N({t(c)})>=ItemRojo,", {et} "&{t(c)},"")' for c, et in
+              [('Calidad del sueño', 'Sueño'), ('Fatiga física', 'Fatiga física'), ('Fatiga mental', 'Fatiga mental'),
+               ('Estrés', 'Estrés'), ('Dolor muscular', 'Dolor muscular'), ('Tiesura general', 'Tiesura')]]
+    partes.append(f'IF(AND(ISNUMBER({t("Horas de sueño")}),N({t("Horas de sueño")})<HorasMin),", "&FIXED({t("Horas de sueño")},1)&" h de sueño","")')
+    return f'=IF({t("Puntuación (6-30)")}="","",MID(' + '&'.join(partes) + ',3,200))'
+
+
+def aux_saltos(tabla, columna, sufijo):
+    """Tres columnas auxiliares (ocultas) por variable de salto, todas independientes del orden de las filas:
+    inv: 1/nº de intentos de ese portero ese día · dia: nº de día de test del portero · dev: (intento − media del día)²."""
+    v, p, f = f'{tabla}[@[{columna}]]', f'{tabla}[@[Portero]]', f'{tabla}[@[Fecha]]'
+    V, P, F = f'{tabla}[[{columna}]]', f'{tabla}[[Portero]]', f'{tabla}[[Fecha]]'
+    hay = f'N({v})>0'
+    return [
+        (f'aux inv {sufijo}', f'=IF({hay},1/COUNTIFS({P},{p},{F},{f},{V},">0"),"")', {}),
+        (f'aux dia {sufijo}', f'=IF({hay},ROUND(SUMIFS({tabla}[[aux inv {sufijo}]],{P},{p},{F},"<"&{f}),0)+1,"")', {}),
+        (f'aux dev {sufijo}', f'=IF({hay},({v}-AVERAGEIFS({V},{P},{p},{F},{f},{V},">0"))^2,"")', {}),
+    ]
 
 
 def construir(datos, destino, fecha_panel=None):
@@ -183,9 +233,11 @@ def construir(datos, destino, fecha_panel=None):
                [('Puntuación (6-30)', '=IF(COUNT(tblWellness[@[Calidad del sueño]],tblWellness[@[Fatiga física]:[Tiesura general]])<6,"",'
                                       'SUM(tblWellness[@[Calidad del sueño]],tblWellness[@[Fatiga física]:[Tiesura general]]))', {'align': 'center'}),
                 ('Readiness (%)', '=IF(tblWellness[@[Puntuación (6-30)]]="","",(30-tblWellness[@[Puntuación (6-30)]])/24)',
-                 {'num_format': '0%', 'align': 'center', 'bold': True})],
-               [11, 17, 9, 9, 9, 9, 9, 9, 9, 34, 11, 11],
-               'Escalas de 1 (mejor estado) a 5 (peor). Readiness = (30 − puntuación) / 24. Las filas las añade el robot desde Tally; también puedes escribir a mano.',
+                 {'num_format': '0%', 'align': 'center', 'bold': True}),
+                ('Ítem en rojo', item_en_rojo(), {'font_color': '#7A4A00', 'font_size': 9, 'text_wrap': True})],
+               [11, 17, 9, 9, 9, 9, 9, 9, 9, 34, 11, 11, 24],
+               'Escalas de 1 (mejor estado) a 5 (peor). Readiness = (30 − puntuación) / 24. «Ítem en rojo»: cualquier ítem malo aunque el total sea bueno. '
+               'Las filas las añade el robot desde Tally; también puedes escribir a mano.',
                {h: {'align': 'center'} for h in WELLNESS_COLS[2:9]} | {'Horas de sueño': {'align': 'center', 'num_format': '0.0'},
                                                                       'Observaciones': {'text_wrap': True}},
                [('B', lista_porteros), ('C', escala), ('E', escala), ('F', escala), ('G', escala), ('H', escala), ('I', escala),
@@ -210,14 +262,16 @@ def construir(datos, destino, fecha_panel=None):
     num1 = {'align': 'center', 'num_format': '0.0'}
     num2 = {'align': 'center', 'num_format': '0.00'}
     num0 = {'align': 'center', 'num_format': '0'}
-    hoja_datos(L, 'CMJ', 'tblCMJ', CMJ_COLS, datos['cmj'], [],
+    hoja_datos(L, 'CMJ', 'tblCMJ', CMJ_COLS, datos['cmj'], aux_saltos('tblCMJ', 'Altura de salto (cm)', 'altura')
+               + aux_saltos('tblCMJ', 'RSI-mod (m/s)', 'rsi'),
                [11, 17, 10, 10, 9, 11, 9, 10, 9, 10, 10, 10, 10, 28],
-               'Countermovement jump. Copia los valores de My Jump Lab tal cual (una fila por test).',
+               'Countermovement jump. Copia los valores de My Jump Lab tal cual: una fila por intento. Los intentos del mismo día se promedian '
+               'y sirven para calcular el ruido de la medida.',
                {'Microciclo': {'align': 'center'}, 'Altura de salto (cm)': num1 | {'bold': True}, 'RSI-mod (m/s)': num2 | {'bold': True},
                 'Tiempo para despegar (ms)': num0, 'Fuerza (N)': num1, 'Fuerza relativa (N/kg)': num1, 'Potencia (W)': num1,
                 'Potencia relativa (W/kg)': num1, 'Velocidad media (m/s)': num2, 'Velocidad de despegue (m/s)': num2,
                 'Tiempo de vuelo (ms)': num0, 'Observaciones': {'text_wrap': True}},
-               [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'})])
+               [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'})], ocultas=6)
     hoja_datos(L, 'DROP JUMP', 'tblDropJump', DJ_COLS, datos['dj'], [],
                [11, 17, 10, 10, 9, 10, 10, 10, 11, 9, 28],
                'Indica siempre la altura del cajón: no compares RSI entre alturas distintas.',
@@ -251,7 +305,7 @@ def construir(datos, destino, fecha_panel=None):
     elegir = L.fmt(bold=True, font_color=NAVY, bg_color='#FFF8E1', border=1, border_color=NAVY)
     ws_f.write(4, 11, 'Portero', L.fmt(font_color=MUTED))
     ws_f.write(4, 12, listas['porteros'][0] if listas['porteros'] else '', elegir)
-    ws_f.data_validation('M5', {'validate': 'list', 'source': '=Porteros'})
+    ws_f.data_validation('M5', {'validate': 'list', 'source': '=PorterosActivos'})
     ws_f.write(5, 11, 'Ejercicio', L.fmt(font_color=MUTED))
     ws_f.write(5, 12, listas['ejercicios'][0] if listas['ejercicios'] else '', elegir)
     ws_f.data_validation('M6', {'validate': 'list', 'source': '=Ejercicios'})
@@ -269,34 +323,57 @@ def construir(datos, destino, fecha_panel=None):
     aj = wb.add_worksheet('AJUSTES')
     aj.hide_gridlines(2)
     cab = L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY, align='center')
+    celda_l = L.fmt(border=1, border_color=LINE)
     for c, (titulo, valores) in enumerate([('PORTEROS', listas['porteros']), ('MICROCICLOS', listas['microciclos']),
                                            ('TIPOS DE SESIÓN', listas['tipos']), ('EJERCICIOS', listas['ejercicios'])]):
         aj.write(0, c * 2, titulo, cab)
         aj.set_column(c * 2, c * 2, 20)
         aj.set_column(c * 2 + 1, c * 2 + 1, 2)
         for r, v in enumerate(valores):
-            aj.write(r + 1, c * 2, v, L.fmt(border=1, border_color=LINE))
-    params = [('Readiness · z ámbar', -0.5, 'Por debajo de este z (frente a su propia media), aviso ámbar.'),
-              ('Readiness · z rojo', -1.0, 'Por debajo de este z, aviso rojo.'),
-              ('Readiness · días de referencia', 28, 'Días anteriores con los que se calcula su media y su DE.'),
-              ('Saltos · registros de la línea base', 3, 'La línea base es la media de sus primeros N tests de la temporada.'),
-              ('Saltos · factor SWC (× DE)', 0.2, 'Cambio mínimo relevante = factor × DE de sus tests. Pon otro valor si prefieres el CV de tu protocolo.')]
+            aj.write(r + 1, c * 2, v, celda_l)
+    # ACTIVO, al lado de cada portero (vacío o «Sí» = activo; «No» = fuera de EQUIPO y del PANEL, sin borrar datos)
+    aj.set_column(1, 1, 8)
+    aj.write(0, 1, 'ACTIVO', cab)
+    activo_f = L.fmt(border=1, border_color=LINE, align='center')
+    for r, p in enumerate(listas['porteros']):
+        aj.write(r + 1, 1, listas.get('activos', {}).get(p) or 'Sí', activo_f)
+    aj.data_validation('B2:B40', {'validate': 'list', 'source': ['Sí', 'No']})
+    aj.conditional_format('A2:B40', {'type': 'formula', 'criteria': '=$B2="No"',
+                                      'format': wb.add_format({'font_color': '#9AA6B8', 'italic': True})})
     aj.write(0, 8, 'PARÁMETRO', cab)
     aj.write(0, 9, 'VALOR', cab)
     aj.write(0, 10, 'QUÉ SIGNIFICA', cab)
-    aj.set_column(8, 8, 32)
+    aj.set_column(8, 8, 34)
     aj.set_column(9, 9, 9)
-    aj.set_column(10, 10, 70)
-    for r, (p, v, d) in enumerate(params):
-        aj.write(r + 1, 8, p, L.fmt(border=1, border_color=LINE))
-        aj.write(r + 1, 9, v, L.fmt(border=1, border_color=LINE, bold=True, align='center', bg_color='#FFF8E1'))
-        aj.write(r + 1, 10, d, L.fmt(font_color=MUTED, text_wrap=True))
-    aj.write(8, 8, 'Para añadir un portero, escríbelo en la columna PORTEROS: aparece en el PANEL, en EQUIPO y en los desplegables.',
+    aj.set_column(10, 10, 78)
+    guardados = listas.get('params', {})
+    for r, (et, alias, nombre, defecto, nota) in enumerate(PARAMS):
+        valor = guardados.get(et, guardados.get(alias, defecto))
+        aj.write(r + 1, 8, et, celda_l)
+        aj.write(r + 1, 9, valor, L.fmt(border=1, border_color=LINE, bold=True, align='center', bg_color='#FFF8E1'))
+        aj.write(r + 1, 10, nota, L.fmt(font_color=MUTED, text_wrap=True))
+        wb.define_name(nombre, f'=AJUSTES!$J${r + 2}')
+    r = len(PARAMS) + 2
+    aj.write(r, 8, 'CALCULADO CON TUS DATOS (no se edita)', cab)
+    aj.write(r, 9, '', cab)
+    aj.write(r, 10, '', cab)
+    calc_f = L.fmt(border=1, border_color=LINE, align='center', font_color=NAVY)
+    for k, (et, formula, nf, nota) in enumerate([
+            ('Ruido del CMJ · altura (cm)', '=IF(CALC!B40="","—",CALC!B40)', '0.00',
+             '=IF(CALC!B40="","Hacen falta al menos 3 intentos repetidos (dos saltos el mismo día).",'
+             '"Variación entre intentos del mismo día, con todos los porteros ("&CALC!B42&" comparaciones). Un cambio menor es ruido.")'),
+            ('Ruido del CMJ · RSI-mod (m/s)', '=IF(CALC!B41="","—",CALC!B41)', '0.000',
+             '=IF(CALC!B41="","Hacen falta al menos 3 intentos repetidos.","Igual, para el RSI-mod ("&CALC!B43&" comparaciones).")')]):
+        aj.write(r + 1 + k, 8, et, celda_l)
+        aj.write_formula(r + 1 + k, 9, formula, L.fmt(border=1, border_color=LINE, align='center', font_color=NAVY, num_format=nf))
+        aj.write_formula(r + 1 + k, 10, nota, L.fmt(font_color=MUTED, text_wrap=True))
+    aj.write(r + 4, 8, 'Umbral de cambio real de cada portero = el mayor entre su SWC y el ruido. Lo ves en el PANEL.',
+             L.fmt(italic=True, font_color=MUTED))
+    aj.write(r + 5, 8, 'Para añadir un portero, escríbelo en PORTEROS. Para quitarlo sin perder sus datos, pon «No» en ACTIVO.',
              L.fmt(italic=True, font_color=MUTED))
     for nombre, letra in [('Porteros', 'A'), ('Microciclos', 'C'), ('Tipos', 'E'), ('Ejercicios', 'G')]:
         wb.define_name(nombre, f'=OFFSET(AJUSTES!${letra}$2,0,0,MAX(1,COUNTA(AJUSTES!${letra}$2:${letra}$40)),1)')
-    for nombre, celda in [('zAmbar', 'J2'), ('zRojo', 'J3'), ('DiasRef', 'J4'), ('NBase', 'J5'), ('FactorSWC', 'J6')]:
-        wb.define_name(nombre, f'=AJUSTES!${celda[0]}${celda[1:]}')
+    wb.define_name('PorterosActivos', '=OFFSET(CALC!$R$2,0,0,MAX(1,SUMPRODUCT(--(CALC!$R$2:$R$41<>""))),1)')
 
     # ── CALC (oculta): todo lo del portero y la fecha del PANEL ──
     calc = wb.add_worksheet('CALC')
@@ -322,20 +399,21 @@ def construir(datos, destino, fecha_panel=None):
         ('Fecha último RPE', nz(f'MAXIFS({C["B"]},{C["C"]},Sel,{C["B"]},"<="&FechaRef,{C["G"]},">=0")'), False),
         ('Último RPE', f'IF(B14="","",AVERAGEIFS({C["G"]},{C["C"]},Sel,{C["B"]},B14))', False),
     ]
-    def bloque_salto(r0, rango_f, rango_p, rango_v):
-        b = r0  # fila (1-based) donde empieza el bloque
+    def bloque_salto(b, v, dia, fila_ruido):
+        """b: fila (1-based) donde empieza el bloque · v: rango de la variable · dia: rango auxiliar «día nº» de esa variable."""
+        ultimo_base = nz(f'MAXIFS({J["A"]},{J["B"]},Sel,{dia},NBase)')
         return [
-            ('Fecha último', nz(f'MAXIFS({rango_f},{rango_p},Sel,{rango_f},"<="&FechaRef,{rango_v},">0")'), False),
-            ('Último', f'IF(B{b}="","",AVERAGEIFS({rango_v},{rango_p},Sel,{rango_f},B{b}))', False),
-            ('Nº de tests', f'COUNTIFS({rango_p},Sel,{rango_v},">0")', False),
-            ('Fecha fin línea base', f'IF(B{b + 2}<NBase,"",SMALL(IF(({rango_p}=Sel)*({rango_v}>0),{rango_f}),NBase))', True),
-            ('Línea base', f'IF(B{b + 3}="","",AVERAGEIFS({rango_v},{rango_p},Sel,{rango_f},"<="&B{b + 3},{rango_v},">0"))', False),
-            ('SWC', f'IF(B{b + 2}<NBase+1,"",FactorSWC*STDEV.S(IF(({rango_p}=Sel)*({rango_v}>0),{rango_v})))', True),
+            ('Fecha último', nz(f'MAXIFS({J["A"]},{J["B"]},Sel,{J["A"]},"<="&FechaRef,{v},">0")'), False),
+            ('Último (media del día)', f'IF(B{b}="","",AVERAGEIFS({v},{J["B"]},Sel,{J["A"]},B{b},{v},">0"))', False),
+            ('Nº de días de test', f'MAXIFS({dia},{J["B"]},Sel)', False),
+            ('Último día de la línea base', f'IF(B{b + 2}<NBase,"",{ultimo_base})', False),
+            ('Línea base', f'IF(B{b + 3}="","",AVERAGEIFS({v},{J["B"]},Sel,{dia},"<="&NBase))', False),
+            ('Umbral de cambio real', f'IF(B{b + 2}<NBase+1,"",MAX(FactorSWC*STDEV.S(IF(({J["B"]}=Sel)*({v}>0),{v})),N(B{fila_ruido})))', True),
             ('Cambio vs base', f'IF(OR(B{b + 1}="",B{b + 4}=""),"",B{b + 1}-B{b + 4})', False),
-            ('Mejor de la temporada', nz(f'MAXIFS({rango_v},{rango_p},Sel)'), False),
+            ('Mejor de la temporada', nz(f'MAXIFS({v},{J["B"]},Sel)'), False),
         ]
-    filas_calc += bloque_salto(16, J['A'], J['B'], J['D'])         # 16-23 CMJ altura
-    filas_calc += bloque_salto(24, J['A'], J['B'], J['E'])         # 24-31 RSI-mod
+    filas_calc += bloque_salto(16, J['D'], J['P'], 40)         # 16-23 CMJ altura
+    filas_calc += bloque_salto(24, J['E'], J['S'], 41)         # 24-31 RSI-mod
     filas_calc += [
         ('DJ fecha último', nz(f'MAXIFS({DJ["A"]},{DJ["B"]},Sel,{DJ["A"]},"<="&FechaRef,{DJ["E"]},">0")'), False),          # 32
         ('DJ RSI último', f'IF(B32="","",AVERAGEIFS({DJ["E"]},{DJ["B"]},Sel,{DJ["A"]},B32))', False),                       # 33
@@ -344,6 +422,12 @@ def construir(datos, destino, fecha_panel=None):
         ('Abalakov fecha último', nz(f'MAXIFS({AB["A"]},{AB["B"]},Sel,{AB["A"]},"<="&FechaRef,{AB["D"]},">0")'), False),   # 36
         ('Abalakov último', f'IF(B36="","",AVERAGEIFS({AB["D"]},{AB["B"]},Sel,{AB["A"]},B36))', False),                    # 37
         ('Abalakov mejor', nz(f'MAXIFS({AB["D"]},{AB["B"]},Sel)'), False),                                                  # 38
+        ('Ítem en rojo (último wellness)',
+         f'IF(B1="","",IFERROR(LOOKUP(2,1/(({W["B"]}=Sel)*({W["A"]}=B1)*({W["M"]}<>"")),{W["M"]}),""))', False),           # 39
+        ('Ruido CMJ altura (todos)', 'IF(B42<3,"",SQRT(SUM(' + J['Q'] + ')/B42))', False),                                # 40
+        ('Ruido CMJ RSI-mod (todos)', 'IF(B43<3,"",SQRT(SUM(' + J['T'] + ')/B43))', False),                               # 41
+        ('Comparaciones del ruido (altura)', f'COUNTIF({J["D"]},">0")-ROUND(SUM({J["O"]}),0)', False),                      # 42
+        ('Comparaciones del ruido (RSI)', f'COUNTIF({J["E"]},">0")-ROUND(SUM({J["R"]}),0)', False),                         # 43
     ]
     calc.set_column(0, 0, 26)
     calc.set_column(1, 1, 14)
@@ -369,14 +453,21 @@ def construir(datos, destino, fecha_panel=None):
         r = 1 + k
         calc.write_formula(r, 10, f'=FechaRef-WEEKDAY(FechaRef,2)+1-7*{7 - k}', L.fmt(num_format='dd/mm'))
         calc.write_formula(r, 11, f'=SUMIFS({C["I"]},{C["C"]},Sel,{C["B"]},">="&K{r + 1},{C["B"]},"<="&(K{r + 1}+6))')
-    calc.write_row(0, 13, ['Test', 'Altura CMJ', 'RSI-mod'])
-    for k in range(25):
-        r = 1 + k
-        calc.write_array_formula(r, 13, r, 13,
-                                 f'{{=IF(MAX(0,$B$18-25)+{k + 1}>$B$18,NA(),SMALL(IF(({J["B"]}=Sel)*({J["D"]}>0),{J["A"]}),MAX(0,$B$18-25)+{k + 1}))}}',
-                                 L.fmt(num_format='dd/mm'))
-        calc.write_formula(r, 14, f'=IF(ISNA(N{r + 1}),NA(),AVERAGEIFS({J["D"]},{J["B"]},Sel,{J["A"]},N{r + 1}))')
+    calc.write_row(0, 13, ['Día de test', 'Altura CMJ', 'RSI-mod'])
+    for k in range(25, 0, -1):  # fila 26 = último día; cada fila de arriba, el día de test anterior
+        r = k  # 0-based
+        if k == 25:
+            dia = f'=IFERROR(1/(1/MAXIFS({J["A"]},{J["B"]},Sel,{J["D"]},">0",{J["A"]},"<="&FechaRef)),NA())'
+        else:
+            dia = f'=IF(ISNA(N{r + 2}),NA(),IFERROR(1/(1/MAXIFS({J["A"]},{J["B"]},Sel,{J["D"]},">0",{J["A"]},"<"&N{r + 2})),NA()))'
+        calc.write_formula(r, 13, dia, L.fmt(num_format='dd/mm'))
+        calc.write_formula(r, 14, f'=IF(ISNA(N{r + 1}),NA(),AVERAGEIFS({J["D"]},{J["B"]},Sel,{J["A"]},N{r + 1},{J["D"]},">0"))')
         calc.write_formula(r, 15, f'=IF(ISNA(N{r + 1}),NA(),IFERROR(AVERAGEIFS({J["E"]},{J["B"]},Sel,{J["A"]},N{r + 1},{J["E"]},">0"),NA()))')
+    calc.write(0, 17, 'Porteros activos')
+    for k in range(40):
+        calc.write_array_formula(1 + k, 17, 1 + k, 17,
+                                 '{=IFERROR(INDEX(AJUSTES!$A$2:$A$40,SMALL(IF((AJUSTES!$A$2:$A$40<>"")*(AJUSTES!$B$2:$B$40<>"No"),'
+                                 f'ROW(AJUSTES!$A$2:$A$40)-1),{k + 1})),"")}}')
 
     construir_panel(L, panel, listas, hoy)
     construir_equipo(L, equipo, hoy)
@@ -413,7 +504,7 @@ def construir_panel(L, ws, listas, hoy):
     ws.write(3, 1, 'Portero', L.fmt(bold=True, font_color=MUTED, align='right'))
     ws.merge_range(3, 2, 3, 4, listas['porteros'][0] if listas['porteros'] else '',
                    L.fmt(bold=True, font_size=14, font_color=NAVY, bg_color='#FFF8E1', border=2, border_color=NAVY))
-    ws.data_validation('C4', {'validate': 'list', 'source': '=Porteros'})
+    ws.data_validation('C4', {'validate': 'list', 'source': '=PorterosActivos'})
     ws.write(3, 6, 'Fecha', L.fmt(bold=True, font_color=MUTED, align='right'))
     ws.merge_range(3, 7, 3, 8, '', L.fmt(bold=True, font_size=14, font_color=NAVY, bg_color='#FFF8E1', border=2,
                                          border_color=NAVY, num_format='dd/mm/yyyy', align='center'))
@@ -433,21 +524,30 @@ def construir_panel(L, ws, listas, hoy):
              '=IF(CALC!B6="",IF(CALC!B5<5,"Pocos días para comparar",""),"z = "&IF(CALC!B6>0,"+","")&FIXED(CALC!B6,1)&" frente a su media")'],
             [('=IF(ISNUMBER(CALC!$B$6),CALC!$B$6<=zRojo,FALSE)', *rojo), ('=IF(ISNUMBER(CALC!$B$6),CALC!$B$6<=zAmbar,FALSE)', *ambar),
              ('=ISNUMBER(CALC!$B$6)', *verde)])
-    tarjeta(L, ws, 4, 'MOLESTIAS', '=IF(CALC!B8="","Sin molestias",CALC!B8)', {'text_wrap': True},
-            ['=IF(CALC!B8="","en los últimos 7 días","Anotada el "&TEXT(CALC!B9,"dd/mm"))',
-             '=IF(CALC!B7="","","Dolor muscular (último wellness): "&CALC!B7&"/5")', '=""'],
-            [('=CALC!$B$8<>""', *ambar)])
+    tarjeta(L, ws, 4, 'MOLESTIAS E ÍTEMS', '=IF(CALC!B8<>"",CALC!B8,IF(CALC!B39<>"",CALC!B39,"Sin avisos"))', {'text_wrap': True},
+            ['=IF(CALC!B8<>"","Molestia anotada el "&TEXT(CALC!B9,"dd/mm"),IF(CALC!B39<>"","Ítem en rojo · wellness del "&TEXT(CALC!B1,"dd/mm"),'
+             '"Ni molestias (7 días) ni ítems en rojo"))',
+             '=IF(CALC!B7="","","Dolor muscular (último wellness): "&CALC!B7&"/5")',
+             '=IF(AND(CALC!B8<>"",CALC!B39<>""),"Ítem en rojo: "&CALC!B39,"")'],
+            [('=OR(CALC!$B$8<>"",CALC!$B$39<>"")', *ambar)])
     tarjeta(L, ws, 7, 'CARGA 7 DÍAS (sRPE)', '=CALC!B10', {'num_format': '#,##0" UA"'},
             ['="7 días anteriores: "&FIXED(CALC!B11,0)&" UA"',
              '=IF(CALC!B12="","Monotonía: —","Monotonía "&FIXED(CALC!B12,1)&" · Strain "&FIXED(CALC!B13,0))',
              '=IF(CALC!B14="","Sin RPE registrado","Último RPE: "&CALC!B15&" ("&TEXT(CALC!B14,"dd/mm")&")")'], [])
     for c0, titulo, b, unidad, nd in [(10, 'CMJ · ALTURA', 16, ' cm', 1), (13, 'CMJ · RSI-MOD', 24, '', 2)]:
+        viejo = f'(FechaRef-CALC!B{b}>DiasValidez)'
+        vigente = f'IF(ISNUMBER(CALC!$B${b}),FechaRef-CALC!$B${b}<=DiasValidez,FALSE)'
+        hay = f'AND(ISNUMBER(CALC!$B${b + 6}),ISNUMBER(CALC!$B${b + 5}))'
         tarjeta(L, ws, c0, titulo, f'=IF(CALC!B{b + 1}="","—",CALC!B{b + 1})', {'num_format': '0.0' if nd == 1 else '0.00'},
-                [f'=IF(CALC!B{b}="","Sin tests","Test del "&TEXT(CALC!B{b},"dd/mm"))',
-                 f'=IF(CALC!B{b + 4}="","Pocos tests para la línea base","Base "&FIXED(CALC!B{b + 4},{nd})&"{unidad} · Δ "&IF(CALC!B{b + 6}>0,"+","")&FIXED(CALC!B{b + 6},{nd})&"{unidad}")',
-                 f'=IF(OR(CALC!B{b + 5}="",CALC!B{b + 6}=""),"",IF(ABS(CALC!B{b + 6})>CALC!B{b + 5},IF(CALC!B{b + 6}>0,"▲ Por encima del SWC (","▼ Por debajo del SWC ("),"Dentro del SWC (±")&FIXED(CALC!B{b + 5},{nd})&"{unidad})")'],
-                [(f'=IF(AND(ISNUMBER(CALC!$B${b + 6}),ISNUMBER(CALC!$B${b + 5})),CALC!$B${b + 6}<-CALC!$B${b + 5},FALSE)', *rojo),
-                 (f'=IF(AND(ISNUMBER(CALC!$B${b + 6}),ISNUMBER(CALC!$B${b + 5})),CALC!$B${b + 6}>CALC!$B${b + 5},FALSE)', *verde)])
+                [f'=IF(CALC!B{b}="","Sin tests",IF({viejo},"⚠ Test del "&TEXT(CALC!B{b},"dd/mm")&" (hace "&(FechaRef-CALC!B{b})&" días)",'
+                 f'"Test del "&TEXT(CALC!B{b},"dd/mm")))',
+                 f'=IF(CALC!B{b + 4}="","Pocos días de test para la línea base","Base "&FIXED(CALC!B{b + 4},{nd})&"{unidad} · Δ "&IF(CALC!B{b + 6}>0,"+","")&FIXED(CALC!B{b + 6},{nd})&"{unidad}")',
+                 f'=IF(OR(CALC!B{b + 5}="",CALC!B{b + 6}=""),"",IF({viejo},"Test antiguo: no se valora",'
+                 f'IF(ABS(CALC!B{b + 6})>CALC!B{b + 5},IF(CALC!B{b + 6}>0,"▲ Mejora real (umbral ","▼ Bajada real (umbral "),"Cambio dentro del ruido (umbral ±")'
+                 f'&FIXED(CALC!B{b + 5},{nd})&"{unidad})"))'],
+                [(f'=IF({hay},IF({vigente},CALC!$B${b + 6}<-CALC!$B${b + 5},FALSE),FALSE)', *rojo),
+                 (f'=IF({hay},IF({vigente},CALC!$B${b + 6}>CALC!$B${b + 5},FALSE),FALSE)', *verde),
+                 (f'=IF(ISNUMBER(CALC!$B${b}),FechaRef-CALC!$B${b}>DiasValidez,FALSE)', '#8A94A6', '#F1F3F7')])
 
     # Últimos tests
     r0 = 12
@@ -477,8 +577,13 @@ def construir_panel(L, ws, listas, hoy):
             ws.write_formula(r, 11, f'=IF({de}="","—",IF({de}>0,"+","")&FIXED({de},{2 if nf == "0.00" else 1}))', celda)
         else:
             ws.write(r, 11, '—', L.fmt(border=1, border_color=LINE, align='center', font_color=MUTED))
-    ws.merge_range(r0, 13, r0 + 4, 15, 'Línea base: media de sus primeros tests de la temporada. SWC: cambio mínimo relevante. '
-                   'Se ajustan en AJUSTES.', L.fmt(italic=True, font_size=9, font_color=MUTED, text_wrap=True, valign='top'))
+    for i, (_, fe, *_r) in enumerate(filas):
+        ws.conditional_format(r0 + 1 + i, 1, r0 + 1 + i, 12, {
+            'type': 'formula', 'criteria': f'=IF(ISNUMBER({fe.replace("CALC!B", "CALC!$B$")}),FechaRef-{fe.replace("CALC!B", "CALC!$B$")}>DiasValidez,FALSE)',
+            'format': L.wb.add_format({'font_color': '#9AA6B8', 'italic': True})})
+    ws.merge_range(r0, 13, r0 + 4, 15, 'Línea base: media de sus primeros días de test. Un cambio es real si supera el umbral: el mayor entre su SWC '
+                   'y el ruido de la medida (lo que varían dos intentos el mismo día). En gris, tests de más de los días de validez. Todo se ajusta en AJUSTES.',
+                   L.fmt(italic=True, font_size=9, font_color=MUTED, text_wrap=True, valign='top'))
 
     # Gráficos
     wb = L.wb
@@ -528,20 +633,22 @@ def construir_panel(L, ws, listas, hoy):
 def construir_equipo(L, ws, hoy):
     ws.hide_gridlines(2)
     ws.set_column(0, 0, 2)
-    anchos = [18, 11, 10, 11, 30, 14, 11, 10, 11, 10, 11]
+    # B Portero · C Últ. wellness · D Readiness · E z · F Ítem en rojo · G Molestias · H Últ. RPE · I Carga 7 d
+    # J Últ. CMJ · K CMJ · L Δ CMJ · M RSI-mod · N Estado · O (oculta) umbral de cambio real del CMJ
+    anchos = [18, 10, 10, 10, 18, 24, 13, 10, 10, 9, 10, 9, 11]
     for i, a in enumerate(anchos):
         ws.set_column(1 + i, 1 + i, a)
-    ws.set_column(12, 12, None, None, {'hidden': True})
+    ws.set_column(14, 14, None, None, {'hidden': True})
     ws.set_row(0, 34)
-    ws.merge_range(0, 1, 0, 11, "EQUIPO DE PORTEROS · ESTADO A FECHA", L.fmt(bold=True, font_size=20, font_color='#FFFFFF',
+    ws.merge_range(0, 1, 0, 13, "EQUIPO DE PORTEROS · ESTADO A FECHA", L.fmt(bold=True, font_size=20, font_color='#FFFFFF',
                                                                            bg_color=NAVY, indent=1))
     ws.write(2, 1, 'Fecha', L.fmt(bold=True, font_color=MUTED, align='right'))
     ws.write_formula(2, 2, f'={hoy}', L.fmt(bold=True, font_size=11, font_color=NAVY, bg_color='#FFF8E1', border=2,
                                            border_color=NAVY, num_format='dd/mm/yyyy', align='center'))
-    ws.merge_range(2, 3, 2, 11, '← por defecto, hoy. Para el cuerpo técnico: imprime esta hoja (A4 apaisado).',
+    ws.merge_range(2, 3, 2, 13, '← por defecto, hoy. Para el cuerpo técnico: imprime esta hoja (A4 apaisado).',
                    L.fmt(italic=True, font_size=9, font_color=MUTED))
-    cabs = ['Portero', 'Último wellness', 'Readiness', 'vs su media (z)', 'Molestias (7 días)', 'Último RPE', 'Carga 7 días',
-            'CMJ (cm)', 'Δ CMJ vs base', 'RSI-mod', 'Estado']
+    cabs = ['Portero', 'Último wellness', 'Readiness', 'vs su media (z)', 'Ítem en rojo', 'Molestias (7 días)', 'Último RPE',
+            'Carga 7 días', 'Último CMJ', 'CMJ (cm)', 'Δ CMJ vs base', 'RSI-mod', 'Estado']
     cab = L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY, align='center', text_wrap=True)
     ws.set_row(4, 30)
     for i, h in enumerate(cabs):
@@ -553,7 +660,7 @@ def construir_equipo(L, ws, hoy):
         R = r + 1
         p = f'$B{R}'
         ws.set_row(r, 26)
-        ws.write_formula(r, 1, f'=IF(AJUSTES!$A{2 + k}="","",AJUSTES!$A{2 + k})', L.fmt(border=1, border_color=LINE, bold=True))
+        ws.write_formula(r, 1, f'=IF(CALC!$R{2 + k}="","",CALC!$R{2 + k})', L.fmt(border=1, border_color=LINE, bold=True))
         ws.write_formula(r, 2, f'=IF({p}="","",IFERROR(1/(1/MAXIFS({W["A"]},{W["B"]},{p},{W["A"]},"<="&{F},{W["K"]},">=6")),"—"))',
                          L.fmt(border=1, border_color=LINE, align='center', num_format='dd/mm'))
         ws.write_formula(r, 3, f'=IF(OR({p}="",$C{R}="—"),"",AVERAGEIFS({W["L"]},{W["B"]},{p},{W["A"]},$C{R}))',
@@ -562,41 +669,58 @@ def construir_equipo(L, ws, hoy):
              f'IFERROR(($D{R}-AVERAGEIFS({W["L"]},{W["B"]},{p},{W["A"]},">="&($C{R}-DiasRef),{W["A"]},"<"&$C{R},{W["K"]},">=6"))/'
              f'STDEV.S(IF(({W["B"]}={p})*({W["A"]}>=$C{R}-DiasRef)*({W["A"]}<$C{R})*ISNUMBER({W["K"]}),{W["L"]})),""))')
         ws.write_array_formula(r, 4, r, 4, '{=IFERROR(' + z + ',"")}', L.fmt(border=1, border_color=LINE, align='center', num_format='+0.0;-0.0;0.0'))
-        ws.write_formula(r, 5, f'=IF({p}="","",IFERROR(LOOKUP(2,1/(({W["B"]}={p})*({W["A"]}<={F})*({W["A"]}>={F}-6)*({W["J"]}<>"")),{W["J"]}),"—"))',
+        ws.write_formula(r, 5, f'=IF(OR({p}="",$C{R}="—"),"",IFERROR(LOOKUP(2,1/(({W["B"]}={p})*({W["A"]}=$C{R})*({W["M"]}<>"")),{W["M"]}),"—"))',
+                         L.fmt(border=1, border_color=LINE, text_wrap=True, font_size=9, align='center'))
+        ws.write_formula(r, 6, f'=IF({p}="","",IFERROR(LOOKUP(2,1/(({W["B"]}={p})*({W["A"]}<={F})*({W["A"]}>={F}-6)*({W["J"]}<>"")),{W["J"]}),"—"))',
                          L.fmt(border=1, border_color=LINE, text_wrap=True, font_size=9))
         fr = f'MAXIFS({C["B"]},{C["C"]},{p},{C["B"]},"<="&{F},{C["G"]},">=0")'
-        ws.write_formula(r, 6, f'=IF({p}="","",IFERROR(AVERAGEIFS({C["G"]},{C["C"]},{p},{C["B"]},1/(1/{fr}))&" ("&TEXT({fr},"dd/mm")&")","—"))', base)
-        ws.write_formula(r, 7, f'=IF({p}="","",SUMIFS({C["I"]},{C["C"]},{p},{C["B"]},">="&({F}-6),{C["B"]},"<="&{F}))',
+        ws.write_formula(r, 7, f'=IF({p}="","",IFERROR(AVERAGEIFS({C["G"]},{C["C"]},{p},{C["B"]},1/(1/{fr}))&" ("&TEXT({fr},"dd/mm")&")","—"))', base)
+        ws.write_formula(r, 8, f'=IF({p}="","",SUMIFS({C["I"]},{C["C"]},{p},{C["B"]},">="&({F}-6),{C["B"]},"<="&{F}))',
                          L.fmt(border=1, border_color=LINE, align='center', num_format='#,##0'))
-        ultimo = lambda v: f'IFERROR(AVERAGEIFS({v},{J["B"]},{p},{J["A"]},1/(1/MAXIFS({J["A"]},{J["B"]},{p},{J["A"]},"<="&{F},{v},">0"))),"")'
-        ws.write_formula(r, 8, f'=IF({p}="","",{ultimo(J["D"])})', L.fmt(border=1, border_color=LINE, align='center', num_format='0.0'))
-        delta = (f'IF(OR({p}="",$I{R}="",COUNTIFS({J["B"]},{p},{J["D"]},">0")<NBase+1),"",'
-                 f'$I{R}-AVERAGEIFS({J["D"]},{J["B"]},{p},{J["A"]},"<="&SMALL(IF(({J["B"]}={p})*({J["D"]}>0),{J["A"]}),NBase),{J["D"]},">0"))')
-        ws.write_array_formula(r, 9, r, 9, '{=IFERROR(' + delta + ',"")}', L.fmt(border=1, border_color=LINE, align='center', num_format='+0.0;-0.0;0.0'))
-        ws.write_formula(r, 10, f'=IF({p}="","",{ultimo(J["E"])})', L.fmt(border=1, border_color=LINE, align='center', num_format='0.00'))
-        ws.write_formula(r, 11, f'=IF({p}="","",IF($C{R}="—","SIN DATOS",IF(IF(ISNUMBER($E{R}),$E{R}<=zRojo,FALSE),"ALERTA",'
-                                f'IF(OR(IF(ISNUMBER($E{R}),$E{R}<=zAmbar,FALSE),IF(AND(ISNUMBER($J{R}),ISNUMBER($M{R})),$J{R}<-$M{R},FALSE),$F{R}<>"—"),"VIGILAR","OK"))))',
+        ws.write_formula(r, 9, f'=IF({p}="","",IFERROR(1/(1/MAXIFS({J["A"]},{J["B"]},{p},{J["A"]},"<="&{F},{J["D"]},">0")),"—"))',
+                         L.fmt(border=1, border_color=LINE, align='center', num_format='dd/mm'))
+        ws.write_formula(r, 10, f'=IF(OR({p}="",$J{R}="—"),"",AVERAGEIFS({J["D"]},{J["B"]},{p},{J["A"]},$J{R},{J["D"]},">0"))',
+                         L.fmt(border=1, border_color=LINE, align='center', num_format='0.0'))
+        ws.write_formula(r, 11, f'=IF(OR($K{R}="",MAXIFS({J["P"]},{J["B"]},{p})<NBase+1),"",IFERROR($K{R}-AVERAGEIFS({J["D"]},{J["B"]},{p},{J["P"]},"<="&NBase),""))',
+                         L.fmt(border=1, border_color=LINE, align='center', num_format='+0.0;-0.0;0.0'))
+        ws.write_formula(r, 12, f'=IF(OR({p}="",$J{R}="—"),"",IFERROR(AVERAGEIFS({J["E"]},{J["B"]},{p},{J["A"]},$J{R},{J["E"]},">0"),""))',
+                         L.fmt(border=1, border_color=LINE, align='center', num_format='0.00'))
+        caida = f'IF(AND(ISNUMBER($L{R}),ISNUMBER($O{R})),$L{R}<-$O{R},FALSE)'
+        vigente_y_cae = f'IF(ISNUMBER($J{R}),IF({F}-$J{R}<=DiasValidez,{caida},FALSE),FALSE)'
+        ws.write_formula(r, 13, f'=IF({p}="","",IF($C{R}="—","SIN DATOS",IF(IF(ISNUMBER($E{R}),$E{R}<=zRojo,FALSE),"ALERTA",'
+                                f'IF(OR(IF(ISNUMBER($E{R}),$E{R}<=zAmbar,FALSE),{vigente_y_cae},AND($F{R}<>"",$F{R}<>"—"),AND($G{R}<>"",$G{R}<>"—")),'
+                                f'"VIGILAR","OK"))))',
                          L.fmt(border=1, border_color=LINE, align='center', bold=True))
-        swc = (f'IF(OR({p}="",COUNTIFS({J["B"]},{p},{J["D"]},">0")<NBase+1),"",FactorSWC*STDEV.S(IF(({J["B"]}={p})*({J["D"]}>0),{J["D"]})))')
-        ws.write_array_formula(r, 12, r, 12, '{=IFERROR(' + swc + ',"")}')
+        umbral = (f'IF(OR({p}="",MAXIFS({J["P"]},{J["B"]},{p})<NBase+1),"",'
+                  f'MAX(FactorSWC*STDEV.S(IF(({J["B"]}={p})*({J["D"]}>0),{J["D"]})),N(CALC!$B$40)))')
+        ws.write_array_formula(r, 14, r, 14, '{=IFERROR(' + umbral + ',"")}')
     wbf = L.wb.add_format
-    reglas = [('L6:L11', '=$L6="ALERTA"', ROJO_BG, '#8E1B1B'), ('L6:L11', '=$L6="VIGILAR"', AMBAR_BG, '#7A4A00'),
-              ('L6:L11', '=$L6="OK"', VERDE_BG, '#1B5E20'),
-              ('D6:E11', '=IF(ISNUMBER($E6),$E6<=zRojo,FALSE)', ROJO_BG, '#8E1B1B'), ('D6:E11', '=IF(ISNUMBER($E6),$E6<=zAmbar,FALSE)', AMBAR_BG, '#7A4A00'),
-              ('J6:J11', '=IF(AND(ISNUMBER($J6),ISNUMBER($M6)),$J6<-$M6,FALSE)', ROJO_BG, '#8E1B1B'),
-              ('J6:J11', '=IF(AND(ISNUMBER($J6),ISNUMBER($M6)),$J6>$M6,FALSE)', VERDE_BG, '#1B5E20'),
-              ('F6:F11', '=AND($F6<>"",$F6<>"—")', AMBAR_BG, '#7A4A00')]
-    for rango, f, fondo, color in reglas:
-        ws.conditional_format(rango, {'type': 'formula', 'criteria': f, 'format': wbf({'bg_color': fondo, 'font_color': color})})
-    ws.merge_range(12, 1, 14, 11,
+    vig = 'IF(ISNUMBER($J6),$C$3-$J6<=DiasValidez,FALSE)'
+    hayd = 'AND(ISNUMBER($L6),ISNUMBER($O6))'
+    reglas = [('N6:N11', '=$N6="ALERTA"', ROJO_BG, '#8E1B1B', False), ('N6:N11', '=$N6="VIGILAR"', AMBAR_BG, '#7A4A00', False),
+              ('N6:N11', '=$N6="OK"', VERDE_BG, '#1B5E20', False),
+              ('D6:E11', '=IF(ISNUMBER($E6),$E6<=zRojo,FALSE)', ROJO_BG, '#8E1B1B', False),
+              ('D6:E11', '=IF(ISNUMBER($E6),$E6<=zAmbar,FALSE)', AMBAR_BG, '#7A4A00', False),
+              ('L6:L11', f'=IF({hayd},IF({vig},$L6<-$O6,FALSE),FALSE)', ROJO_BG, '#8E1B1B', False),
+              ('L6:L11', f'=IF({hayd},IF({vig},$L6>$O6,FALSE),FALSE)', VERDE_BG, '#1B5E20', False),
+              ('J6:M11', '=IF(ISNUMBER($J6),$C$3-$J6>DiasValidez,FALSE)', None, '#9AA6B8', True),
+              ('C6:C11', '=IF(ISNUMBER($C6),$C$3-$C6>2,FALSE)', AMBAR_BG, '#7A4A00', False),
+              ('F6:F11', '=AND($F6<>"",$F6<>"—")', AMBAR_BG, '#7A4A00', False),
+              ('G6:G11', '=AND($G6<>"",$G6<>"—")', AMBAR_BG, '#7A4A00', False)]
+    for rango, f, fondo, color, cursiva in reglas:
+        formato = {'font_color': color, 'italic': cursiva} | ({'bg_color': fondo} if fondo else {})
+        ws.conditional_format(rango, {'type': 'formula', 'criteria': f, 'format': wbf(formato)})
+    ws.merge_range(12, 1, 15, 13,
                    'Estado: ALERTA si el readiness está muy por debajo de su propia media (z ≤ z rojo de AJUSTES). '
-                   'VIGILAR si está algo por debajo (z ≤ z ámbar), si el CMJ ha bajado más que el SWC o si hay una molestia anotada en los últimos 7 días. '
-                   'Δ CMJ en verde/rojo: cambio mayor que el SWC. Son ayudas para decidir, no diagnósticos.',
+                   'VIGILAR si está algo por debajo (z ≤ z ámbar), si tiene un ítem en rojo en el último wellness, si hay una molestia anotada en los '
+                   'últimos 7 días o si el CMJ ha bajado más que su umbral de cambio real (el mayor entre su SWC y el ruido de la medida). '
+                   'Los tests de salto en gris tienen más días que la validez de AJUSTES y no cuentan para el Estado. '
+                   'Fecha del wellness en ámbar: hace más de 2 días que no responde. Son ayudas para decidir, no diagnósticos.',
                    L.fmt(italic=True, font_size=9, font_color=MUTED, text_wrap=True, valign='top'))
     ws.set_landscape()
     ws.set_paper(9)
     ws.fit_to_pages(1, 1)
-    ws.print_area('A1:L15')
+    ws.print_area('A1:N16')
 
 
 def main(argv):

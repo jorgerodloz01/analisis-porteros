@@ -32,3 +32,12 @@ A (elegido) generar el libro nuevo con un script y migrar datos; B limpiar el li
 
 ## Cómo se construye y verifica
 `monitorizacion/generar_excel.py` (xlsxwriter, funciones clásicas con prefijos _xlfn) lee el MAESTRO actual y escribe el nuevo. `monitorizacion/verificar.py` lo recalcula con LibreOffice y compara PANEL/EQUIPO con los mismos cálculos hechos en Python. El robot busca las tablas por nombre en cualquier hoja. El MAESTRO antiguo se guarda como copia de seguridad.
+
+## Ajustes del 28/11 (tras revisar los datos reales)
+
+- **Umbral de cambio real del CMJ = máx(SWC, ruido).** Con SWC = 0,2 × DE, Jona tenía 0,26 cm y 9 de cada 10 cambios entre tests lo superaban (mediana 1,2 cm): era ruido. Ruido = DE intra-día agrupada de todos los porteros (intentos del mismo portero el mismo día), calculada en columnas auxiliares ocultas de `tblCMJ`, independientes del orden de las filas. Con los datos de pretemporada: 1,35 cm (10 comparaciones) y 0,044 m/s en RSI-mod. Incluye el efecto de aprendizaje entre el 1.er y el 2.º intento (Jona mejora siempre el 2.º), así que es algo conservador. Con 2 intentos por día, el ruido de la diferencia entre dos medias diarias por variación intra-sesión es exactamente ese valor (√2·σ/√2); el ruido biológico entre días no está incluido.
+- **Línea base = primeros NBase días de test** (antes, primeras NBase filas: con 2 intentos por día eran 2 días).
+- **Validez del test (14 días por defecto):** un test más antiguo se ve en gris y no cuenta para el Estado.
+- **Ítem en rojo:** columna calculada de `tblWellness` (ítem ≥ 4 o < 6 h de sueño); sale en el PANEL y en EQUIPO y pasa el Estado a VIGILAR. En los datos hasta el 28/11, 5 de 123 registros tenían readiness ≥ 60 % con un ítem en 4-5 (los 5, calidad del sueño).
+- **ACTIVO en AJUSTES:** «No» quita al portero de EQUIPO, del PANEL y de FUERZA sin borrar sus datos. Al regenerar se conservan ACTIVO y los parámetros.
+- Gráfico del CMJ: un punto por día de test (antes, uno por intento).
