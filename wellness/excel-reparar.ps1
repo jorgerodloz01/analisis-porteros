@@ -74,7 +74,7 @@ try {
     $c.Formula2 = $f; $cambiadas++
   }
   # Porteros en CONFIG (columna A desde la fila 2), sin repetir ni tocar los que ya están.
-  $cfg = $wb.Worksheets.Item('CONFIG'); $fila = 2; $existentes = @(); $anadidos = @()
+  $cfg = $null; foreach ($h in $wb.Worksheets) { if ($h.Name -eq 'AJUSTES' -or $h.Name -eq 'CONFIG') { $cfg = $h } }; $fila = 2; $existentes = @(); $anadidos = @()
   while ([string]$cfg.Cells.Item($fila, 1).Value2 -ne '') { $existentes += [string]$cfg.Cells.Item($fila, 1).Value2; $fila++ }
   foreach ($p in ($Porteros -split '\|')) {
     if ($p -and -not ($existentes -contains $p)) { $cfg.Cells.Item($fila, 1).Value2 = $p; $fila++; $anadidos += $p }

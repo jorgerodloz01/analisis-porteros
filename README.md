@@ -115,3 +115,7 @@ Te pide la clave de la API (Tally → Settings → API keys) y la guarda solo en
 - Si falta tu «Sesión del día», la fila entra sin minutos ni MD y se completa en la siguiente sincronización cuando la mandes. Nunca sobrescribe una celda que ya tenga algo.
 
 Opcional: `wellness/config.json` con `{ "libro": "...", "porteros": ["..."], "alias": { "apodo": "Nombre" }, "formId": "..." }`. Cada sincronización queda apuntada en `wellness/registro.txt`.
+
+## 8. Excel de monitorización (rediseño 28/11/2026)
+
+`monitorizacion/generar_excel.py ORIGEN.xlsx DESTINO.xlsx` genera el Excel limpio (PANEL, EQUIPO, WELLNESS, CARGA, CMJ, DROP JUMP, ABALAKOV, FUERZA, AJUSTES) con los datos del anterior. `monitorizacion/verificar.py` lo recalcula con LibreOffice y comprueba readiness, z, carga, monotonía, CMJ, Δ y SWC frente a los mismos cálculos en Python. Diseño y decisiones: `docs/superpowers/specs/2026-11-28-excel-monitorizacion-design.md`. El robot de Tally busca `tblWellness` y `tblCarga` en cualquier hoja.

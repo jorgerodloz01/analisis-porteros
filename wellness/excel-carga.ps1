@@ -45,7 +45,7 @@ try {
   $filas = ConvertFrom-Json -InputObject (Get-Content -Raw -Encoding UTF8 -LiteralPath $Datos)
   if ($filas -eq $null) { $filas = @() }
   $es = [Globalization.CultureInfo]::GetCultureInfo('es-ES')
-  $lo = $wb.Worksheets.Item('CARGA Y READINESS').ListObjects.Item('tblCarga')
+  $lo = Buscar-Tabla $wb 'tblCarga'
 
   $col = @{}
   $hdr = $lo.HeaderRowRange.Value2

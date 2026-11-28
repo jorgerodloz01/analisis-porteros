@@ -33,3 +33,9 @@ function Guardar-Libro($xl, $wb) {
   $xl.Calculate()
   $wb.Save()
 }
+
+# Busca una tabla por su nombre en cualquier hoja (el Excel rediseñado tiene la carga en la hoja CARGA).
+function Buscar-Tabla($wb, $nombre) {
+  foreach ($ws in $wb.Worksheets) { foreach ($lo in $ws.ListObjects) { if ($lo.Name -eq $nombre) { return $lo } } }
+  throw "No encuentro la tabla $nombre en el Excel."
+}

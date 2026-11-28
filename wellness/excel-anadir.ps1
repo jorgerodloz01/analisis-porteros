@@ -46,7 +46,7 @@ try {
   $filas = ConvertFrom-Json -InputObject (Get-Content -Raw -Encoding UTF8 -LiteralPath $Datos)
   if ($filas -eq $null) { $filas = @() }
   $es = [Globalization.CultureInfo]::GetCultureInfo('es-ES')
-  $lo = $wb.Worksheets.Item('WELLNESS').ListObjects.Item('tblWellness')
+  $lo = Buscar-Tabla $wb 'tblWellness'
 
   # Columnas por su título (así da igual si algún día se mueven).
   $col = @{}
