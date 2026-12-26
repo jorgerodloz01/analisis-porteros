@@ -139,13 +139,18 @@ def importar(csvs, datos, porteros):
         for i in range(1, 5):
             if x.get(f'load_{i}_kg'):
                 fu.append([fecha(x['date']), x['athlete_name'], md.get(fecha(x['date']).date()), EJERCICIOS.get(x['exercise'], x['exercise']),
-                           num(x[f'load_{i}_kg']), None, None, num(x[f'mean_velocity_{i}_mps'], 2),
-                           f"Perfil carga-velocidad, 1RM estimado por velocidad {num(x['one_rm_kg'], 1):g} kg, R² = {num(x['r2'], 3):g} "
-                           f"({OBS})"])
+                           num(x[f'load_{i}_kg']), None, None, num(x[f'mean_velocity_{i}_mps'], 2), num(x['one_rm_kg'], 1),
+                           f"Perfil carga-velocidad, R² = {num(x['r2'], 3):g} ({OBS})"])
     for x in mio(csvs.get('vbt_quick_test.csv', [])):
         fu.append([fecha(x['date']), x['athlete_name'], md.get(fecha(x['date']).date()), EJERCICIOS.get(x['exercise'], x['exercise']),
-                   num(x['load_kg']), None, None, num(x['mean_velocity_mps'], 2),
-                   f"Test rápido, 1RM estimado por velocidad {num(x['one_rm_kg'], 1):g} kg ({OBS})"])
+                   num(x['load_kg']), None, None, num(x['mean_velocity_mps'], 2), num(x['one_rm_kg'], 1), f"Test rápido ({OBS})"])
+    # Filas ya importadas sin el 1RM por velocidad: se completa (mismo día, portero, ejercicio y carga).
+    rm = {(f[0].date(), f[1], f[3], f[4]): f[8] for f in fu}
+    for f in datos['fuerza']:
+        k = ((f[0].date() if isinstance(f[0], dt.datetime) else f[0]), f[1], f[3], f[4])
+        if f[8] in (None, '') and rm.get(k):
+            f[8] = rm[k]
+            res['FUERZA · 1RM por velocidad completado'] = res.get('FUERZA · 1RM por velocidad completado', 0) + 1
     res['FUERZA'] = anadir(datos['fuerza'], fu, 0, 1, 4)
     for t in ('Sentadilla', 'Press banca'):
         if any(f[3] == t for f in datos['fuerza']) and t not in datos['listas']['ejercicios']:

@@ -39,7 +39,8 @@ UNI_COLS = ['Fecha', 'Portero', 'Microciclo', 'Salto', 'Altura izquierda (cm)', 
 FV_COLS = ['Fecha', 'Portero', 'Salto', 'F0 (N/kg)', 'V0 (m/s)', 'Pmax (W/kg)', 'Desequilibrio F-V (%)', 'Déficit', 'Pendiente F-V',
            'Pendiente óptima', 'R²', 'Cargas (kg)', 'Alturas (cm)', 'Observaciones']
 MOV_COLS = ['Fecha', 'Portero', 'Test', 'Izquierda (°)', 'Derecha (°)', 'Observaciones']
-FUERZA_COLS = ['Fecha', 'Portero', 'Microciclo', 'Ejercicio', 'Carga (kg)', 'Repeticiones', 'RIR', 'Velocidad media (m/s)', 'Observaciones']
+FUERZA_COLS = ['Fecha', 'Portero', 'Microciclo', 'Ejercicio', 'Carga (kg)', 'Repeticiones', 'RIR', 'Velocidad media (m/s)',
+               '1RM por velocidad (kg)', 'Observaciones']
 
 FILA_CAB = 4  # fila (1-based) de la cabecera de cada tabla; los datos empiezan en la 5
 
@@ -109,7 +110,7 @@ def leer_origen(ruta):
     if any(hay(f[4]) or hay(f[7]) for f in nuevos):  # tabla ya con las columnas del rediseño
         fuerza = nuevos
     else:
-        fuerza = [[f[0], f[1], f[2], f[3], f[4], f[5], None, f[6], f[7]] for f in viejos if hay(f[0]) and hay(f[1])]
+        fuerza = [[f[0], f[1], f[2], f[3], f[4], f[5], None, f[6], None, f[7]] for f in viejos if hay(f[0]) and hay(f[1])]
     sj = [f for f in leer_tabla(wb, 'tblSJ', SJ_COLS) if hay(f[0]) and hay(f[1])]
     uni = [f for f in leer_tabla(wb, 'tblUnipodal', UNI_COLS) if hay(f[0]) and hay(f[1])]
     fv = [f for f in leer_tabla(wb, 'tblPerfilFV', FV_COLS) if hay(f[0]) and hay(f[1])]
@@ -243,6 +244,7 @@ def construir(datos, destino, fecha_panel=None):
 
     panel = wb.add_worksheet('PANEL')
     equipo = wb.add_worksheet('EQUIPO')
+    comparar = wb.add_worksheet('COMPARAR')
 
     # ── Hojas de datos ──
     escala = {'validate': 'integer', 'criteria': 'between', 'minimum': 1, 'maximum': 5,
@@ -284,8 +286,8 @@ def construir(datos, destino, fecha_panel=None):
     hoja_datos(L, 'CMJ', 'tblCMJ', CMJ_COLS, datos['cmj'], aux_saltos('tblCMJ', 'Altura de salto (cm)', 'altura')
                + aux_saltos('tblCMJ', 'RSI-mod (m/s)', 'rsi'),
                [11, 17, 10, 10, 9, 11, 9, 10, 9, 10, 10, 10, 10, 28],
-               'Countermovement jump. Copia los valores de My Jump Lab tal cual: una fila por intento. Los intentos del mismo día se promedian '
-               'y sirven para calcular el ruido de la medida.',
+               'Countermovement jump. Una fila por intento (los del mismo día se promedian y sirven para calcular el ruido de la medida). '
+               'En dorado, la mejor marca de cada portero.',
                {'Microciclo': {'align': 'center'}, 'Altura de salto (cm)': num1 | {'bold': True}, 'RSI-mod (m/s)': num2 | {'bold': True},
                 'Tiempo para despegar (ms)': num0, 'Fuerza (N)': num1, 'Fuerza relativa (N/kg)': num1, 'Potencia (W)': num1,
                 'Potencia relativa (W/kg)': num1, 'Velocidad media (m/s)': num2, 'Velocidad de despegue (m/s)': num2,
@@ -343,37 +345,38 @@ def construir(datos, destino, fecha_panel=None):
                 'Cargas (kg)': {'align': 'center'}, 'Alturas (cm)': {'align': 'center'}, 'Observaciones': {'text_wrap': True}},
                [('B', lista_porteros)])
     ws_f = hoja_datos(L, 'FUERZA', 'tblFuerza', FUERZA_COLS, datos['fuerza'],
-                      [('1RM estimado (kg)', '=IF(OR(tblFuerza[@[Carga (kg)]]="",tblFuerza[@[Repeticiones]]=""),"",'
-                                             'tblFuerza[@[Carga (kg)]]*(1+(tblFuerza[@[Repeticiones]]+N(tblFuerza[@[RIR]]))/30))',
+                      [('1RM estimado (kg)', '=IF(N(tblFuerza[@[1RM por velocidad (kg)]])>0,tblFuerza[@[1RM por velocidad (kg)]],'
+                                             'IF(OR(tblFuerza[@[Carga (kg)]]="",tblFuerza[@[Repeticiones]]=""),"",'
+                                             'tblFuerza[@[Carga (kg)]]*(1+(tblFuerza[@[Repeticiones]]+N(tblFuerza[@[RIR]]))/30)))',
                         {'align': 'center', 'bold': True, 'num_format': '0.0'})],
-                      [11, 17, 10, 20, 10, 11, 7, 11, 28, 12],
-                      'Una fila por serie de referencia. 1RM estimado = carga × (1 + (reps + RIR) / 30) (Epley ajustado por repeticiones en reserva).',
+                      [11, 17, 10, 20, 10, 11, 7, 11, 12, 28, 12],
+                      'Una fila por serie de referencia. 1RM estimado: el que da el encoder (Vitruve) por la velocidad si lo apuntas; si no, '
+                      'carga × (1 + (reps + RIR) / 30) (Epley ajustado por repeticiones en reserva).',
                       {'Microciclo': {'align': 'center'}, 'Carga (kg)': num1, 'Repeticiones': num0, 'RIR': num0,
-                       'Velocidad media (m/s)': num2, 'Observaciones': {'text_wrap': True}},
+                       'Velocidad media (m/s)': num2, '1RM por velocidad (kg)': num1, 'Observaciones': {'text_wrap': True}},
                       [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'}),
                        ('D', {'validate': 'list', 'source': '=Ejercicios', 'error_type': 'warning'})])
 
-    F_ = {k: rng('FUERZA', k) for k in 'ABDEHJ'}
-    ws_f.write(3, 11, 'RESUMEN', L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY, align='center'))
-    ws_f.write(3, 12, '', L.fmt(bg_color=NAVY))
-    ws_f.set_column(11, 11, 20)
-    ws_f.set_column(12, 12, 20)
+    F_ = {k: rng('FUERZA', k) for k in 'ABDEHK'}
+    ws_f.write(3, 12, 'RESUMEN', L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY, align='center'))
+    ws_f.write(3, 13, '', L.fmt(bg_color=NAVY))
+    ws_f.set_column(12, 13, 20)
     elegir = L.fmt(bold=True, font_color=NAVY, bg_color='#FFF8E1', border=1, border_color=NAVY)
-    ws_f.write(4, 11, 'Portero', L.fmt(font_color=MUTED))
-    ws_f.write(4, 12, listas['porteros'][0] if listas['porteros'] else '', elegir)
-    ws_f.data_validation('M5', {'validate': 'list', 'source': '=PorterosActivos'})
-    ws_f.write(5, 11, 'Ejercicio', L.fmt(font_color=MUTED))
-    ws_f.write(5, 12, listas['ejercicios'][0] if listas['ejercicios'] else '', elegir)
-    ws_f.data_validation('M6', {'validate': 'list', 'source': '=Ejercicios'})
-    ult = f'1/(1/MAXIFS({F_["A"]},{F_["B"]},$M$5,{F_["D"]},$M$6))'
+    ws_f.write(4, 12, 'Portero', L.fmt(font_color=MUTED))
+    ws_f.write(4, 13, listas['porteros'][0] if listas['porteros'] else '', elegir)
+    ws_f.data_validation('N5', {'validate': 'list', 'source': '=PorterosActivos'})
+    ws_f.write(5, 12, 'Ejercicio', L.fmt(font_color=MUTED))
+    ws_f.write(5, 13, listas['ejercicios'][0] if listas['ejercicios'] else '', elegir)
+    ws_f.data_validation('N6', {'validate': 'list', 'source': '=Ejercicios'})
+    ult = f'1/(1/MAXIFS({F_["A"]},{F_["B"]},$N$5,{F_["D"]},$N$6))'
     for i, (et, formula, nf) in enumerate([
             ('Último registro', f'=IFERROR({ult},"—")', 'dd/mm/yyyy'),
-            ('Última carga (kg)', f'=IFERROR(AVERAGEIFS({F_["E"]},{F_["B"]},$M$5,{F_["D"]},$M$6,{F_["A"]},{ult}),"—")', '0.0'),
-            ('Última velocidad (m/s)', f'=IFERROR(AVERAGEIFS({F_["H"]},{F_["B"]},$M$5,{F_["D"]},$M$6,{F_["A"]},{ult}),"—")', '0.00'),
-            ('Último 1RM estimado (kg)', f'=IFERROR(AVERAGEIFS({F_["J"]},{F_["B"]},$M$5,{F_["D"]},$M$6,{F_["A"]},{ult}),"—")', '0.0'),
-            ('Mejor 1RM estimado (kg)', f'=IFERROR(1/(1/MAXIFS({F_["J"]},{F_["B"]},$M$5,{F_["D"]},$M$6)),"—")', '0.0')]):
-        ws_f.write(7 + i, 11, et, L.fmt(border=1, border_color=LINE))
-        ws_f.write_formula(7 + i, 12, formula, L.fmt(border=1, border_color=LINE, bold=True, align='center', num_format=nf))
+            ('Última carga (kg)', f'=IFERROR(AVERAGEIFS({F_["E"]},{F_["B"]},$N$5,{F_["D"]},$N$6,{F_["A"]},{ult}),"—")', '0.0'),
+            ('Última velocidad (m/s)', f'=IFERROR(AVERAGEIFS({F_["H"]},{F_["B"]},$N$5,{F_["D"]},$N$6,{F_["A"]},{ult}),"—")', '0.00'),
+            ('Último 1RM estimado (kg)', f'=IFERROR(AVERAGEIFS({F_["K"]},{F_["B"]},$N$5,{F_["D"]},$N$6,{F_["A"]},{ult}),"—")', '0.0'),
+            ('Mejor 1RM estimado (kg)', f'=IFERROR(1/(1/MAXIFS({F_["K"]},{F_["B"]},$N$5,{F_["D"]},$N$6)),"—")', '0.0')]):
+        ws_f.write(7 + i, 12, et, L.fmt(border=1, border_color=LINE))
+        ws_f.write_formula(7 + i, 13, formula, L.fmt(border=1, border_color=LINE, bold=True, align='center', num_format=nf))
 
     m = lambda c: f'tblMovilidad[@[{c}]]'
     ws_m = hoja_datos(L, 'MOVILIDAD', 'tblMovilidad', MOV_COLS, datos.get('mov', []),
@@ -388,6 +391,22 @@ def construir(datos, destino, fecha_panel=None):
                        'Flexión de hombro', 'Rotación interna de cadera', 'Rotación externa de cadera', 'Dorsiflexión de tobillo'],
                        'error_type': 'warning'})])
     asim(ws_m, 'G')
+
+    # Barras de datos y mejor marca de cada portero (dorado) en las columnas clave de las hojas de datos
+    oro = wb.add_format({'bg_color': '#FFF4CC', 'font_color': '#7A5A00', 'bold': True})
+    for hoja, letra, fp, mejor in [('CMJ', 'D', 'B', 'max'), ('CMJ', 'E', 'B', 'max'), ('ABALAKOV', 'D', 'B', 'max'),
+                                   ('SQUAT JUMP', 'D', 'B', 'max'), ('DROP JUMP', 'E', 'B', 'max'), ('FUERZA', 'K', 'B', 'max'),
+                                   ('CARGA', 'I', 'C', None), ('UNIPODAL', 'N', 'B', 'min')]:
+        h = wb.get_worksheet_by_name(hoja)
+        zona = f'{letra}{FILA_CAB + 1}:{letra}{FIN}'
+        if mejor:
+            fx = 'MAXIFS' if mejor == 'max' else 'MINIFS'
+            crit = f',$D${FILA_CAB + 1}:$D${FIN},$D{FILA_CAB + 1}' if hoja == 'DROP JUMP' else ''  # DJ: mejor por altura de cajón
+            h.conditional_format(zona, {'type': 'formula', 'format': oro, 'criteria':
+                                        f'=AND(ISNUMBER({letra}{FILA_CAB + 1}),{letra}{FILA_CAB + 1}={fx}(${letra}${FILA_CAB + 1}:${letra}${FIN},'
+                                        f'${fp}${FILA_CAB + 1}:${fp}${FIN},${fp}{FILA_CAB + 1}{crit}))'})
+        if hoja != 'UNIPODAL':
+            h.conditional_format(zona, {'type': 'data_bar', 'bar_color': '#9DB3D9', 'bar_solid': True, 'bar_no_border': True})
 
     # ── AJUSTES ──
     aj = wb.add_worksheet('AJUSTES')
@@ -541,8 +560,253 @@ def construir(datos, destino, fecha_panel=None):
 
     construir_panel(L, panel, listas, hoy)
     construir_equipo(L, equipo, hoy)
+    construir_comparar(L, comparar, listas, hoy)
     panel.activate()
     wb.close()
+
+
+# ── COMPARAR: dos porteros, cualquier métrica, rango de fechas, mejores y peores marcas ──
+# (nombre, hoja, columna valor, columna fecha, columna portero, columna criterio o None, criterio, mejor = max|min, formato)
+METRICAS = [
+    ('CMJ · altura (cm)', 'CMJ', 'D', 'A', 'B', None, '', 'max', '1'),
+    ('CMJ · RSI-mod (m/s)', 'CMJ', 'E', 'A', 'B', None, '', 'max', '2'),
+    ('Abalakov · altura (cm)', 'ABALAKOV', 'D', 'A', 'B', None, '', 'max', '1'),
+    ('Squat jump · altura (cm)', 'SQUAT JUMP', 'D', 'A', 'B', None, '', 'max', '1'),
+    ('Drop jump 40 cm · RSI (m/s)', 'DROP JUMP', 'E', 'A', 'B', 'D', '40', 'max', '2'),
+    ('Readiness (%)', 'WELLNESS', 'L', 'A', 'B', None, '', 'max', 'pct'),
+    ('Horas de sueño', 'WELLNESS', 'D', 'A', 'B', None, '', 'max', '1'),
+    ('Sentadilla · 1RM (kg)', 'FUERZA', 'K', 'A', 'B', 'D', 'Sentadilla', 'max', '1'),
+    ('Press banca · 1RM (kg)', 'FUERZA', 'K', 'A', 'B', 'D', 'Press banca', 'max', '1'),
+    ('Perfil F-V · Pmax (W/kg)', 'PERFIL F-V', 'F', 'A', 'B', None, '', 'max', '1'),
+    ('Perfil F-V · F0 (N/kg)', 'PERFIL F-V', 'D', 'A', 'B', None, '', 'max', '1'),
+    ('Unipodal · asimetría (%)', 'UNIPODAL', 'N', 'A', 'B', None, '', 'min', '1'),
+]
+NUM = '>=-1E9'  # criterio «es un número» (excluye vacíos y textos)
+
+
+def _crit(m):
+    """Par (rango, criterio) del filtro de la métrica; sin filtro, «es un número» sobre la propia columna."""
+    nombre, hoja, v, f, p, c, cv, *_ = m
+    return (rng(hoja, c), f'"{cv}"') if c else (rng(hoja, v), f'"{NUM}"')
+
+
+def construir_comparar(L, ws, listas, hoy):
+    wb = L.wb
+    calc2 = wb.add_worksheet('CALC2')
+    calc2.hide()
+    n = len(METRICAS)
+    calc2.write_row(0, 0, ['Métrica', 'Mejor', 'Formato', 'Criterio'])
+    for i, m in enumerate(METRICAS):
+        calc2.write_row(1 + i, 0, [m[0], m[7], m[8], m[6] if m[5] else NUM])
+    wb.define_name('Metricas', f'=CALC2!$A$2:$A${n + 1}')
+    wb.define_name('cmpK', f'=MAX(1,IFERROR(MATCH(COMPARAR!$I$4,CALC2!$A$2:$A${n + 1},0),1))')
+    for nombre, idx in [('cmpVal', 2), ('cmpFecha', 3), ('cmpPor', 4)]:
+        wb.define_name(nombre, '=CHOOSE(cmpK,' + ','.join(rng(m[1], m[idx]) for m in METRICAS) + ')')
+    wb.define_name('cmpCrit', '=CHOOSE(cmpK,' + ','.join(_crit(m)[0] for m in METRICAS) + ')')
+    wb.define_name('cmpCV', f'=INDEX(CALC2!$D$2:$D${n + 1},cmpK)')
+    wb.define_name('cmpDir', f'=INDEX(CALC2!$B$2:$B${n + 1},cmpK)')
+    wb.define_name('cmpFmt', f'=INDEX(CALC2!$C$2:$C${n + 1},cmpK)')
+    wb.define_name('cmpDesde', '=IF(COMPARAR!$N$4="",0,COMPARAR!$N$4)')
+    wb.define_name('cmpHasta', '=IF(COMPARAR!$N$5="",2958465,COMPARAR!$N$5)')
+    nz = lambda e: f'IFERROR(1/(1/({e})),"")'
+
+    # ── Cabecera y selectores ──
+    ws.hide_gridlines(2)
+    ws.set_column(0, 0, 2)
+    ws.set_column(1, 1, 26)
+    ws.set_column(2, 13, 11.5)
+    ws.set_column(14, 14, 2)
+    ws.set_row(0, 34)
+    banda = L.fmt(bold=True, font_size=18, font_color='#FFFFFF', bg_color=NAVY, valign='vcenter', indent=1)
+    ws.merge_range('B1:N1', "COMPARAR PORTEROS · FC L'ESCALA 26/27", banda)
+    ws.merge_range('B2:N2', 'Elige dos porteros, una métrica y, si quieres, un rango de fechas (vacío = toda la temporada). '
+                   'Mejor y peor son el mejor y el peor intento; último y media, la media de cada día de test.',
+                   L.fmt(italic=True, font_color=MUTED, font_size=9))
+    et = L.fmt(font_color=MUTED, align='right', valign='vcenter')
+    sel = L.fmt(bold=True, font_color=NAVY, bg_color='#FFF8E1', border=1, border_color=NAVY, valign='vcenter')
+    sel_f = L.fmt(bold=True, font_color=NAVY, bg_color='#FFF8E1', border=1, border_color=NAVY, num_format='dd/mm/yyyy', align='center')
+    activos = [p for p in listas['porteros'] if (listas.get('activos', {}).get(p) or 'Sí') != 'No'] or ['']
+    ws.set_row(3, 22)
+    ws.set_row(4, 22)
+    ws.write('B4', 'Portero A', et)
+    ws.merge_range('C4:D4', activos[0], sel)
+    ws.write('E4', 'Portero B', et)
+    ws.merge_range('F4:G4', activos[1] if len(activos) > 1 else activos[0], sel)
+    ws.write('H4', 'Métrica', et)
+    ws.merge_range('I4:K4', METRICAS[0][0], sel)
+    ws.write('M4', 'Desde', et)
+    ws.write_blank('N4', None, sel_f)
+    ws.write('M5', 'Hasta', et)
+    ws.write_blank('N5', None, sel_f)
+    for c in ('C4', 'F4'):
+        ws.data_validation(c, {'validate': 'list', 'source': '=PorterosActivos'})
+    ws.data_validation('I4', {'validate': 'list', 'source': '=Metricas'})
+    for c in ('N4', 'N5'):
+        ws.data_validation(c, {'validate': 'date', 'criteria': '>', 'value': dt.date(2000, 1, 1), 'ignore_blank': True})
+
+    # ── Tarjetas de estadísticos (filas 7-17) ──
+    cab_a = L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY, align='center', valign='vcenter')
+    cab_b = L.fmt(bold=True, font_color='#FFFFFF', bg_color='#C55A11', align='center', valign='vcenter')
+    ws.set_row(6, 22)
+    ws.write('B7', '', L.fmt(bg_color=NAVY))
+    ws.merge_range('C7:E7', '', cab_a)
+    ws.write_formula('C7', '=$C$4', cab_a)
+    ws.merge_range('F7:H7', '', cab_b)
+    ws.write_formula('F7', '=$F$4', cab_b)
+    tail = lambda P: f'cmpCrit,cmpCV,cmpFecha,">="&cmpDesde,cmpFecha,"<="&cmpHasta,cmpPor,{P},cmpVal,"{NUM}"'
+    filas = [
+        ('Mejor', lambda P, c: f'=IF(cmpDir="max",{nz(f"MAXIFS(cmpVal,{tail(P)})")},{nz(f"MINIFS(cmpVal,{tail(P)})")})', 'v'),
+        ('   cuándo', lambda P, c: f'=IF({c}8="","",{nz(f"MINIFS(cmpFecha,{tail(P)},cmpVal,{c}8)")})', 'f'),
+        ('Peor', lambda P, c: f'=IF(cmpDir="max",{nz(f"MINIFS(cmpVal,{tail(P)})")},{nz(f"MAXIFS(cmpVal,{tail(P)})")})', 'v'),
+        ('   cuándo', lambda P, c: f'=IF({c}10="","",{nz(f"MINIFS(cmpFecha,{tail(P)},cmpVal,{c}10)")})', 'f'),
+        ('Último (media del día)', lambda P, c: f'=IF({c}13="","",AVERAGEIFS(cmpVal,cmpPor,{P},cmpFecha,{c}13,cmpVal,"{NUM}",cmpCrit,cmpCV))', 'v'),
+        ('   cuándo', lambda P, c: f'={nz(f"MAXIFS(cmpFecha,{tail(P)})")}', 'f'),
+        ('Media', lambda P, c: f'=IFERROR(AVERAGEIFS(cmpVal,{tail(P)}),"")', 'v'),
+        ('Nº de registros', lambda P, c: f'=COUNTIFS({tail(P)})', 'n'),
+        ('Último respecto a su mejor', lambda P, c: f'=IF(OR({c}12="",{c}8=""),"",IF(cmpDir="max",{c}12/{c}8,{c}8/{c}12))', 'p'),
+        ('Último respecto a su media', lambda P, c: f'=IF(OR({c}12="",{c}14=""),"",{c}12-{c}14)', 'd'),
+    ]
+    base = dict(border=1, border_color=LINE, align='center', valign='vcenter')
+    fmts = {'v': L.fmt(bold=True, font_size=13, font_color=INK, num_format='0.00', **base),
+            'f': L.fmt(font_color=MUTED, num_format='dd/mm/yyyy', **base),
+            'n': L.fmt(font_color=INK, **base),
+            'p': L.fmt(bold=True, num_format='0%', **base),
+            'd': L.fmt(bold=True, num_format='+0.00;-0.00;0.00', **base)}
+    etq = L.fmt(border=1, border_color=LINE, font_color=INK, valign='vcenter', indent=1)
+    for i, (et_, formula, tipo) in enumerate(filas):
+        r = 7 + i
+        ws.set_row(r, 20 if tipo != 'f' else 16)
+        ws.write(r, 1, et_, etq if tipo != 'f' else L.fmt(border=1, border_color=LINE, font_color=MUTED, font_size=9, indent=1))
+        for c0, P, letra in [(2, '$C$4', 'C'), (5, '$F$4', 'F')]:
+            ws.merge_range(r, c0, r, c0 + 2, '', fmts[tipo])
+            ws.write_formula(r, c0, formula(P, letra), fmts[tipo])
+    # formato del número según la métrica
+    for rango in ('C8:H8', 'C10:H10', 'C12:H12', 'C14:H14', 'C17:H17'):
+        ws.conditional_format(rango, {'type': 'formula', 'criteria': '=cmpFmt="pct"', 'format': wb.add_format({'num_format': '0%' if rango != 'C17:H17' else '+0%;-0%;0%'})})
+        ws.conditional_format(rango, {'type': 'formula', 'criteria': '=cmpFmt="1"', 'format': wb.add_format({'num_format': '0.0' if rango != 'C17:H17' else '+0.0;-0.0;0.0'})})
+    semaforo = [('>=', 0.98, VERDE_BG, VERDE), ('between', (0.95, 0.98), AMBAR_BG, AMBAR), ('<', 0.95, ROJO_BG, ROJO)]
+    for crit, val, bg, fc in semaforo:
+        regla = {'type': 'cell', 'criteria': crit, 'format': wb.add_format({'bg_color': bg, 'font_color': fc})}
+        regla.update({'minimum': val[0], 'maximum': val[1]} if crit == 'between' else {'value': val})
+        ws.conditional_format('C16:H16', regla)
+    for formula, fc in [('=AND(ISNUMBER(C17),IF(cmpDir="max",C17>0,C17<0))', VERDE), ('=AND(ISNUMBER(C17),IF(cmpDir="max",C17<0,C17>0))', ROJO)]:
+        ws.conditional_format('C17:H17', {'type': 'formula', 'criteria': formula, 'format': wb.add_format({'font_color': fc})})
+    # el mejor de los dos, en negrita con fondo
+    for r in (8, 12, 14):
+        for c, otro in (('C', 'F'), ('F', 'C')):
+            ws.conditional_format(f'{c}{r}', {'type': 'formula', 'criteria': f'=AND(ISNUMBER({c}{r}),ISNUMBER({otro}{r}),'
+                                  f'IF(cmpDir="max",{c}{r}>{otro}{r},{c}{r}<{otro}{r}))', 'format': wb.add_format({'bg_color': '#E8EEF8', 'font_color': NAVY})})
+    ws.merge_range('B18:H18', '«Último respecto a su mejor»: verde desde el 98 %, ámbar 95-98 %, rojo por debajo. En azul, el mejor de los dos.',
+                   L.fmt(italic=True, font_color=MUTED, font_size=8))
+
+    # ── Serie de la evolución (CALC2 G:I) y datos del gráfico de barras (K:M) ──
+    calc2.write_row(0, 6, ['Día', 'A', 'B'])
+    PUNTOS = 120
+    for k in range(PUNTOS):
+        r = 1 + k
+        prev = '">="&cmpDesde' if k == 0 else f'">"&G{r}'
+        sig = lambda P: (f'IFERROR(1/(1/MINIFS(cmpFecha,cmpFecha,{prev},cmpFecha,"<="&cmpHasta,cmpPor,{P},cmpVal,"{NUM}",'
+                         f'cmpCrit,cmpCV)),9E9)')
+        dia = f'MIN({sig("COMPARAR!$C$4")},{sig("COMPARAR!$F$4")})'
+        guard = '' if k == 0 else f'IF(ISNA(G{r}),NA(),'
+        calc2.write_formula(r, 6, f'={guard}IF({dia}>=9E9,NA(),{dia}){")" if k else ""}', L.fmt(num_format='dd/mm/yy'))
+        for c, P in ((7, 'COMPARAR!$C$4'), (8, 'COMPARAR!$F$4')):
+            calc2.write_formula(r, c, f'=IF(ISNA($G{r + 1}),NA(),IFERROR(AVERAGEIFS(cmpVal,cmpFecha,$G{r + 1},cmpPor,{P},'
+                                      f'cmpVal,"{NUM}",cmpCrit,cmpCV),NA()))')
+    calc2.write_row(0, 10, ['', 'A', 'B'])
+    for i, (et_, fila) in enumerate([('Mejor', 8), ('Último', 12), ('Media', 14)]):
+        calc2.write(1 + i, 10, et_)
+        calc2.write_formula(1 + i, 11, f'=IF(COMPARAR!C{fila}="",NA(),COMPARAR!C{fila})')
+        calc2.write_formula(1 + i, 12, f'=IF(COMPARAR!F{fila}="",NA(),COMPARAR!F{fila})')
+
+    azul, naranja = NAVY, '#C55A11'
+    ch = wb.add_chart({'type': 'scatter', 'subtype': 'straight_with_markers'})
+    for c, color, nombre in ((7, azul, '=COMPARAR!$C$4'), (8, naranja, '=COMPARAR!$F$4')):
+        ch.add_series({'name': nombre, 'categories': ['CALC2', 1, 6, PUNTOS, 6], 'values': ['CALC2', 1, c, PUNTOS, c],
+                       'line': {'color': color, 'width': 2.25}, 'marker': {'type': 'circle', 'size': 6,
+                       'fill': {'color': color}, 'border': {'color': '#FFFFFF'}}})
+    ch.set_title({'name': '=COMPARAR!$I$4', 'name_font': {'size': 12, 'color': NAVY, 'bold': True}})
+    ch.set_x_axis({'num_format': 'dd/mm', 'num_font': {'size': 8, 'color': MUTED}, 'line': {'color': LINE},
+                   'major_gridlines': {'visible': False}})
+    ch.set_y_axis({'num_font': {'size': 8, 'color': MUTED}, 'major_gridlines': {'visible': True, 'line': {'color': '#EEF1F6'}},
+                   'line': {'none': True}})
+    ch.set_legend({'position': 'top', 'font': {'size': 9}})
+    ch.set_chartarea({'border': {'color': LINE}})
+    ch.show_na_as_empty_cell()
+    ws.insert_chart('B20', ch, {'x_scale': 2.16, 'y_scale': 1.15})
+    bar = wb.add_chart({'type': 'column'})
+    for c, color, nombre in ((11, azul, '=COMPARAR!$C$4'), (12, naranja, '=COMPARAR!$F$4')):
+        bar.add_series({'name': nombre, 'categories': ['CALC2', 1, 10, 3, 10], 'values': ['CALC2', 1, c, 3, c],
+                        'fill': {'color': color}, 'gap': 80,
+                        'data_labels': {'value': True, 'font': {'size': 8, 'color': INK}}})
+    bar.set_title({'name': 'Mejor · último · media', 'name_font': {'size': 11, 'color': NAVY, 'bold': True}})
+    bar.set_legend({'position': 'top', 'font': {'size': 9}})
+    bar.set_y_axis({'visible': False, 'major_gridlines': {'visible': False}})
+    bar.set_x_axis({'num_font': {'size': 9}, 'line': {'color': LINE}})
+    bar.set_chartarea({'border': {'color': LINE}})
+    ws.insert_chart('J7', bar, {'x_scale': 0.82, 'y_scale': 0.86})
+
+    # ── Récords de la temporada (toda la temporada, todas las métricas) ──
+    r0 = 38
+    ws.set_row(r0 - 1, 26)
+    ws.merge_range(r0 - 1, 1, r0 - 1, 13, 'RÉCORDS DE LA TEMPORADA', L.fmt(bold=True, font_size=13, font_color='#FFFFFF', bg_color=NAVY,
+                                                                           valign='vcenter', indent=1))
+    ws.set_row(r0, 18)
+    ws.set_row(r0 + 1, 28)
+    ws.write(r0, 1, '', L.fmt(bg_color=NAVY_2))
+    ws.merge_range(r0, 2, r0, 6, '', L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY_2, align='center'))
+    ws.write_formula(r0, 2, '=$C$4', L.fmt(bold=True, font_color='#FFFFFF', bg_color=NAVY_2, align='center'))
+    ws.merge_range(r0, 7, r0, 11, '', L.fmt(bold=True, font_color='#FFFFFF', bg_color='#C55A11', align='center'))
+    ws.write_formula(r0, 7, '=$F$4', L.fmt(bold=True, font_color='#FFFFFF', bg_color='#C55A11', align='center'))
+    ws.merge_range(r0, 12, r0 + 1, 13, 'Mejor del equipo', L.fmt(bold=True, font_size=9, font_color='#FFFFFF',
+                   bg_color=NAVY_2, align='center', valign='vcenter'))
+    for c0, bg in ((2, NAVY_2), (7, '#C55A11')):
+        for j, h in enumerate(['Mejor', 'Fecha', 'Último', 'Fecha', '% de su mejor']):
+            ws.write(r0 + 1, c0 + j, h, L.fmt(bold=True, font_size=9, font_color='#FFFFFF', bg_color=bg, align='center',
+                                               valign='vcenter', text_wrap=True))
+    ws.write(r0 + 1, 1, 'Métrica', L.fmt(bold=True, font_size=9, font_color='#FFFFFF', bg_color=NAVY_2, valign='vcenter', indent=1))
+    for i, m in enumerate(METRICAS):
+        r = r0 + 2 + i
+        nombre, hoja, v, f, p, c, cv, mejor, fm = m
+        V, F, P = rng(hoja, v), rng(hoja, f), rng(hoja, p)
+        CR, CV = _crit(m)
+        nf = {'1': '0.0', '2': '0.00', 'pct': '0%'}[fm]
+        zebra = '#F7F9FC' if i % 2 else '#FFFFFF'
+        b = dict(border=1, border_color=LINE, align='center', bg_color=zebra)
+        ws.set_row(r, 19)
+        ws.write(r, 1, nombre, L.fmt(border=1, border_color=LINE, bg_color=zebra, indent=1, bold=True, font_color=INK))
+        mx, mn = ('MAXIFS', 'MINIFS') if mejor == 'max' else ('MINIFS', 'MAXIFS')
+        for c0, sel_ in ((2, '$C$4'), (7, '$F$4')):
+            L_ = col(c0 + 1)
+            ws.write_formula(r, c0, f'={nz(f"{mx}({V},{P},{sel_},{CR},{CV})")}', L.fmt(bold=True, num_format=nf, **b))
+            ws.write_formula(r, c0 + 1, f'=IF({L_}{r + 1}="","",{nz(f"MINIFS({F},{P},{sel_},{V},{L_}{r + 1},{CR},{CV})")})',
+                             L.fmt(num_format='dd/mm/yy', font_color=MUTED, font_size=9, **b))
+            fu = f'{col(c0 + 4)}{r + 1}'
+            ws.write_formula(r, c0 + 3, f'={nz(f"MAXIFS({F},{P},{sel_},{V},\"{NUM}\",{CR},{CV})")}',
+                             L.fmt(num_format='dd/mm/yy', font_color=MUTED, font_size=9, **b))
+            ws.write_formula(r, c0 + 2, f'=IF({fu}="","",AVERAGEIFS({V},{P},{sel_},{F},{fu},{V},"{NUM}",{CR},{CV}))', L.fmt(num_format=nf, **b))
+            ul, me = f'{col(c0 + 3)}{r + 1}', f'{L_}{r + 1}'
+            pct = f'{ul}/{me}' if mejor == 'max' else f'{me}/{ul}'
+            ws.write_formula(r, c0 + 4, f'=IF(OR({ul}="",{me}="",N({me})=0,N({ul})=0),"",{pct})', L.fmt(bold=True, num_format='0%', **b))
+        a_, b_ = f'C{r + 1}', f'H{r + 1}'
+        cmp = '>' if mejor == 'max' else '<'
+        ws.merge_range(r, 12, r, 13, '', L.fmt(bold=True, font_color=NAVY, **b))
+        ws.write_formula(r, 12, f'=IF(AND({a_}="",{b_}=""),"",IF({b_}="",$C$4,IF({a_}="",$F$4,IF({a_}{cmp}{b_},$C$4,'
+                                f'IF({a_}={b_},"Empate",$F$4)))))', L.fmt(bold=True, font_color=NAVY, **b))
+    fin = r0 + 2 + n
+    for rango in (f'G{r0 + 3}:G{fin}', f'L{r0 + 3}:L{fin}'):
+        for crit, val, bg, fc in semaforo:
+            regla = {'type': 'cell', 'criteria': crit, 'format': wb.add_format({'bg_color': bg, 'font_color': fc})}
+            regla.update({'minimum': val[0], 'maximum': val[1]} if crit == 'between' else {'value': val})
+            ws.conditional_format(rango, regla)
+    ws.merge_range(fin, 1, fin, 13, 'Mejor = mejor intento de la temporada. Último = media del último día de test. «% de su mejor»: verde desde el 98 %, '
+                   'ámbar 95-98 %, rojo por debajo (en asimetría, menos es mejor). Drop jump solo desde 40 cm para no mezclar alturas.',
+                   L.fmt(italic=True, font_color=MUTED, font_size=8, text_wrap=True))
+    ws.set_row(fin, 24)
+    ws.freeze_panes(5, 0)
+    ws.set_landscape()
+    ws.set_paper(9)
+    ws.fit_to_pages(1, 0)
 
 
 def tarjeta(L, ws, c0, titulo, valor, fmt_valor, subs, cf_reglas):
