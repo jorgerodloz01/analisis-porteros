@@ -31,6 +31,14 @@ DJ_COLS = ['Fecha', 'Portero', 'Microciclo', 'Altura del cajón (cm)', 'RSI (m/s
            'Tiempo de contacto (ms)', 'Stiffness vertical (kN/m)', 'DRI', 'Observaciones']
 AB_COLS = ['Fecha', 'Portero', 'Microciclo', 'Altura de salto (cm)', 'Fuerza (N)', 'Fuerza relativa (N/kg)', 'Potencia (W)',
            'Potencia relativa (W/kg)', 'Velocidad media (m/s)', 'Velocidad de despegue (m/s)', 'Tiempo de vuelo (ms)', 'Observaciones']
+SJ_COLS = ['Fecha', 'Portero', 'Microciclo', 'Altura de salto (cm)', 'Fuerza (N)', 'Fuerza relativa (N/kg)', 'Potencia (W)',
+           'Potencia relativa (W/kg)', 'Velocidad media (m/s)', 'Velocidad de despegue (m/s)', 'Tiempo de vuelo (ms)', 'Observaciones']
+UNI_COLS = ['Fecha', 'Portero', 'Microciclo', 'Salto', 'Altura izquierda (cm)', 'Altura derecha (cm)', 'Tiempo de vuelo izquierda (ms)',
+            'Tiempo de vuelo derecha (ms)', 'Fuerza izquierda (N)', 'Fuerza derecha (N)', 'Potencia izquierda (W)', 'Potencia derecha (W)',
+            'Observaciones']
+FV_COLS = ['Fecha', 'Portero', 'Salto', 'F0 (N/kg)', 'V0 (m/s)', 'Pmax (W/kg)', 'Desequilibrio F-V (%)', 'Déficit', 'Pendiente F-V',
+           'Pendiente óptima', 'R²', 'Cargas (kg)', 'Alturas (cm)', 'Observaciones']
+MOV_COLS = ['Fecha', 'Portero', 'Test', 'Izquierda (°)', 'Derecha (°)', 'Observaciones']
 FUERZA_COLS = ['Fecha', 'Portero', 'Microciclo', 'Ejercicio', 'Carga (kg)', 'Repeticiones', 'RIR', 'Velocidad media (m/s)', 'Observaciones']
 
 FILA_CAB = 4  # fila (1-based) de la cabecera de cada tabla; los datos empiezan en la 5
@@ -80,6 +88,8 @@ def leer_tabla(wb, nombre_tabla, columnas):
             filas = []
             for r in range(r1 + 1, r2 + 1):
                 fila = [ws.cell(r, idx[h]).value if h in idx else None for h in columnas]
+                if 'Fecha' in columnas and isinstance(fila[columnas.index('Fecha')], (int, float)):  # fecha sin formato (nº de serie de Excel)
+                    fila[columnas.index('Fecha')] = dt.datetime(1899, 12, 30) + dt.timedelta(days=fila[columnas.index('Fecha')])
                 filas.append(fila)
             return filas
     return []
@@ -95,7 +105,15 @@ def leer_origen(ruta):
     ab = [f for f in leer_tabla(wb, 'tblAbalakov', AB_COLS) if hay(f[0]) and hay(f[1])]
     viejos = leer_tabla(wb, 'tblFuerza', ['Fecha', 'Portero', 'Microciclo', 'Ejercicio', 'Carga total movida (kg)', 'Repeticiones',
                                           'Velocidad media (m/s)', 'Observaciones'])
-    fuerza = [[f[0], f[1], f[2], f[3], f[4], f[5], None, f[6], f[7]] for f in viejos if hay(f[0]) and hay(f[1])]
+    nuevos = [f for f in leer_tabla(wb, 'tblFuerza', FUERZA_COLS) if hay(f[0]) and hay(f[1])]
+    if any(hay(f[4]) or hay(f[7]) for f in nuevos):  # tabla ya con las columnas del rediseño
+        fuerza = nuevos
+    else:
+        fuerza = [[f[0], f[1], f[2], f[3], f[4], f[5], None, f[6], f[7]] for f in viejos if hay(f[0]) and hay(f[1])]
+    sj = [f for f in leer_tabla(wb, 'tblSJ', SJ_COLS) if hay(f[0]) and hay(f[1])]
+    uni = [f for f in leer_tabla(wb, 'tblUnipodal', UNI_COLS) if hay(f[0]) and hay(f[1])]
+    fv = [f for f in leer_tabla(wb, 'tblPerfilFV', FV_COLS) if hay(f[0]) and hay(f[1])]
+    mov = [f for f in leer_tabla(wb, 'tblMovilidad', MOV_COLS) if hay(f[0]) and hay(f[1])]
     hoja = wb['AJUSTES'] if 'AJUSTES' in wb.sheetnames else wb['CONFIG']
     lista = lambda c: [hoja.cell(r, c).value for r in range(2, 40) if hay(hoja.cell(r, c).value)]
     cab = {str(hoja.cell(1, c).value).upper(): c for c in range(1, 30) if hoja.cell(1, c).value}
@@ -120,7 +138,8 @@ def leer_origen(ruta):
             listas['porteros'].append(p)
     orden = lambda filas, i: sorted(filas, key=lambda f: (f[i] if isinstance(f[i], dt.datetime) else dt.datetime.min))
     return {'wellness': orden(wellness, 0), 'carga': orden(carga, 1), 'cmj': orden(cmj, 0), 'dj': orden(dj, 0),
-            'ab': orden(ab, 0), 'fuerza': orden(fuerza, 0), 'listas': listas}
+            'ab': orden(ab, 0), 'fuerza': orden(fuerza, 0), 'sj': orden(sj, 0), 'uni': orden(uni, 0), 'fv': orden(fv, 0),
+            'mov': orden(mov, 0), 'listas': listas}
 
 
 # ── Construcción ─────────────────────────────────────────────────────────────────
@@ -286,6 +305,43 @@ def construir(datos, destino, fecha_panel=None):
                 'Fuerza relativa (N/kg)': num1, 'Potencia (W)': num1, 'Potencia relativa (W/kg)': num1, 'Velocidad media (m/s)': num2,
                 'Velocidad de despegue (m/s)': num2, 'Tiempo de vuelo (ms)': num0, 'Observaciones': {'text_wrap': True}},
                [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'})])
+    hoja_datos(L, 'SQUAT JUMP', 'tblSJ', SJ_COLS, datos.get('sj', []), [],
+               [11, 17, 10, 10, 9, 10, 9, 10, 10, 10, 10, 28],
+               'Salto desde parado (sin contramovimiento, manos en la cintura). Comparado con el CMJ indica cuánto aprovecha el ciclo '
+               'estiramiento-acortamiento.',
+               {'Microciclo': {'align': 'center'}, 'Altura de salto (cm)': num1 | {'bold': True}, 'Fuerza (N)': num1,
+                'Fuerza relativa (N/kg)': num1, 'Potencia (W)': num1, 'Potencia relativa (W/kg)': num1, 'Velocidad media (m/s)': num2,
+                'Velocidad de despegue (m/s)': num2, 'Tiempo de vuelo (ms)': num0, 'Observaciones': {'text_wrap': True}},
+               [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'})])
+    u = lambda c: f'tblUnipodal[@[{c}]]'
+    ws_u = hoja_datos(L, 'UNIPODAL', 'tblUnipodal', UNI_COLS, datos.get('uni', []),
+                      [('Asimetría (%)', f'=IF(OR({u("Tiempo de vuelo izquierda (ms)")}="",{u("Tiempo de vuelo derecha (ms)")}=""),"",'
+                                         f'ABS({u("Tiempo de vuelo izquierda (ms)")}-{u("Tiempo de vuelo derecha (ms)")})/'
+                                         f'MAX({u("Tiempo de vuelo izquierda (ms)")},{u("Tiempo de vuelo derecha (ms)")})*100)',
+                        {'align': 'center', 'bold': True, 'num_format': '0.0'}),
+                       ('Pierna mejor', f'=IF(OR({u("Altura izquierda (cm)")}="",{u("Altura derecha (cm)")}=""),"",'
+                                        f'IF({u("Altura izquierda (cm)")}>{u("Altura derecha (cm)")},"Izquierda",'
+                                        f'IF({u("Altura izquierda (cm)")}<{u("Altura derecha (cm)")},"Derecha","Igual")))', {'align': 'center'})],
+                      [11, 17, 10, 8, 10, 10, 10, 10, 10, 10, 10, 10, 28, 10, 11],
+                      'CMJ a una pierna. Asimetría = diferencia de tiempo de vuelo / el mayor (como My Jump Lab). En naranja desde el 10 % y en rojo '
+                      'desde el 15 %: referencia práctica habitual, no un punto de corte validado; interprétala con su evolución.',
+                      {'Microciclo': {'align': 'center'}, 'Salto': {'align': 'center'}, 'Altura izquierda (cm)': num1,
+                       'Altura derecha (cm)': num1, 'Tiempo de vuelo izquierda (ms)': num0, 'Tiempo de vuelo derecha (ms)': num0,
+                       'Fuerza izquierda (N)': num1, 'Fuerza derecha (N)': num1, 'Potencia izquierda (W)': num1,
+                       'Potencia derecha (W)': num1, 'Observaciones': {'text_wrap': True}},
+                      [('B', lista_porteros), ('C', {'validate': 'list', 'source': '=Microciclos', 'error_type': 'warning'})])
+    asim = lambda ws, letra: [ws.conditional_format(f'{letra}{FILA_CAB + 1}:{letra}{FIN}', {'type': 'cell', 'criteria': '>=', 'value': v,
+                              'format': L.fmt(bg_color=bg, font_color=fc)}) for v, bg, fc in [(15, ROJO_BG, ROJO), (10, AMBAR_BG, AMBAR)]]
+    asim(ws_u, 'N')
+    hoja_datos(L, 'PERFIL F-V', 'tblPerfilFV', FV_COLS, datos.get('fv', []), [],
+               [11, 17, 8, 9, 9, 10, 11, 14, 10, 10, 7, 14, 18, 28],
+               'Perfil fuerza-velocidad en salto (método de Samozino): saltos con cargas crecientes. Desequilibrio = distancia entre la pendiente real '
+               'y la óptima; «déficit de fuerza» indica que hay más margen trabajando cargas altas. Repite el test cada 8-12 semanas.',
+               {'Salto': {'align': 'center'}, 'F0 (N/kg)': num1 | {'bold': True}, 'V0 (m/s)': num2 | {'bold': True},
+                'Pmax (W/kg)': num1 | {'bold': True}, 'Desequilibrio F-V (%)': num1, 'Déficit': {'align': 'center'},
+                'Pendiente F-V': num2, 'Pendiente óptima': num2, 'R²': {'align': 'center', 'num_format': '0.000'},
+                'Cargas (kg)': {'align': 'center'}, 'Alturas (cm)': {'align': 'center'}, 'Observaciones': {'text_wrap': True}},
+               [('B', lista_porteros)])
     ws_f = hoja_datos(L, 'FUERZA', 'tblFuerza', FUERZA_COLS, datos['fuerza'],
                       [('1RM estimado (kg)', '=IF(OR(tblFuerza[@[Carga (kg)]]="",tblFuerza[@[Repeticiones]]=""),"",'
                                              'tblFuerza[@[Carga (kg)]]*(1+(tblFuerza[@[Repeticiones]]+N(tblFuerza[@[RIR]]))/30))',
@@ -318,6 +374,20 @@ def construir(datos, destino, fecha_panel=None):
             ('Mejor 1RM estimado (kg)', f'=IFERROR(1/(1/MAXIFS({F_["J"]},{F_["B"]},$M$5,{F_["D"]},$M$6)),"—")', '0.0')]):
         ws_f.write(7 + i, 11, et, L.fmt(border=1, border_color=LINE))
         ws_f.write_formula(7 + i, 12, formula, L.fmt(border=1, border_color=LINE, bold=True, align='center', num_format=nf))
+
+    m = lambda c: f'tblMovilidad[@[{c}]]'
+    ws_m = hoja_datos(L, 'MOVILIDAD', 'tblMovilidad', MOV_COLS, datos.get('mov', []),
+                      [('Asimetría (%)', f'=IF(OR({m("Izquierda (°)")}="",{m("Derecha (°)")}=""),"",'
+                                         f'ABS({m("Izquierda (°)")}-{m("Derecha (°)")})/MAX({m("Izquierda (°)")},{m("Derecha (°)")})*100)',
+                        {'align': 'center', 'bold': True, 'num_format': '0.0'})],
+                      [11, 17, 28, 11, 11, 28, 11],
+                      'Rango de movimiento por lado (My Jump Lab · My ROM). Asimetría = diferencia / el lado mayor. En naranja desde el 10 % y en rojo '
+                      'desde el 15 % (referencia práctica, no validada). Mide siempre con la misma técnica y a la misma hora.',
+                      {'Test': {}, 'Izquierda (°)': num1, 'Derecha (°)': num1, 'Observaciones': {'text_wrap': True}},
+                      [('B', lista_porteros), ('C', {'validate': 'list', 'source': ['Rotación interna de hombro', 'Rotación externa de hombro',
+                       'Flexión de hombro', 'Rotación interna de cadera', 'Rotación externa de cadera', 'Dorsiflexión de tobillo'],
+                       'error_type': 'warning'})])
+    asim(ws_m, 'G')
 
     # ── AJUSTES ──
     aj = wb.add_worksheet('AJUSTES')
@@ -733,7 +803,8 @@ def main(argv):
     datos = leer_origen(argv[1])
     construir(datos, argv[2], fecha)
     print(f"Wellness {len(datos['wellness'])} · Carga {len(datos['carga'])} · CMJ {len(datos['cmj'])} · DJ {len(datos['dj'])} · "
-          f"Abalakov {len(datos['ab'])} · Fuerza {len(datos['fuerza'])} · Porteros {datos['listas']['porteros']}")
+          f"Abalakov {len(datos['ab'])} · Fuerza {len(datos['fuerza'])} · SJ {len(datos['sj'])} · Unipodal {len(datos['uni'])} · "
+          f"Perfil F-V {len(datos['fv'])} · Movilidad {len(datos['mov'])} · Porteros {datos['listas']['porteros']}")
     return 0
 
 
