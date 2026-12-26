@@ -616,19 +616,17 @@ def meses_temporada(inicio):
 
 
 def bloque_primeros_ultimos(hoja, fila, pre, P, extra=''):
-    """Escribe en `hoja` (fila 0-based, columnas O:V) los 3 primeros y 3 últimos días de test del portero P y sus medias.
-    extra: criterios añadidos (p. ej. rango de fechas). Devuelve las referencias (media primeros, media últimos)."""
-    nz = lambda e: f'IFERROR(1/(1/({e})),"")'
-    t = f'{pre}Crit,{pre}CV,{pre}Por,{P},{pre}Val,"{NUM}"{extra}'
+    """Escribe en `hoja` (fila 0-based, columnas O:V) los valores de los 3 primeros y los 3 últimos registros (intentos) del
+    portero P y sus medias. Orden: fecha y, dentro del mismo día, el orden de las filas. extra: condición añadida en forma
+    de producto, p. ej. '*(cmpFecha>=cmpDesde)'. Devuelve las referencias (media primeros, media últimos)."""
+    ok = (f'({pre}Por={P})*ISNUMBER({pre}Val)*IF({pre}CV="{NUM}",ISNUMBER({pre}Crit),{pre}Crit&""={pre}CV&""){extra}')
+    clave = f'({pre}Fecha+ROW({pre}Fecha)/1000000)'
     r = fila + 1
-    F = f'{pre}Fecha'
-    sig = lambda op, fx, c: f'=IF({c}{r}="","",{nz(f"{fx}({F},{t},{F},{chr(34)}{op}{chr(34)}&{c}{r})")})'
-    f = [f'={nz(f"MINIFS({F},{t})")}', sig('>', 'MINIFS', 'O'), sig('>', 'MINIFS', 'P'),
-         f'={nz(f"MAXIFS({F},{t})")}', sig('<', 'MAXIFS', 'R'), sig('<', 'MAXIFS', 'S'),
-         f'=IF(O{r}="","",AVERAGEIFS({pre}Val,{t},{F},"<="&MAX(O{r}:Q{r})))',
-         f'=IF(R{r}="","",AVERAGEIFS({pre}Val,{t},{F},">="&MIN(R{r}:T{r})))']
-    for j, x in enumerate(f):
-        hoja.write_formula(fila, 14 + j, x)
+    for j, (fx, k) in enumerate([('SMALL', 1), ('SMALL', 2), ('SMALL', 3), ('LARGE', 1), ('LARGE', 2), ('LARGE', 3)]):
+        hoja.write_array_formula(fila, 14 + j, fila, 14 + j,
+                                 f'{{=IFERROR(INDEX({pre}Val,MATCH({fx}(IF({ok},{clave}),{k}),{clave},0)),"")}}')
+    hoja.write_formula(fila, 20, f'=IF(COUNT(O{r}:Q{r})=0,"",AVERAGE(O{r}:Q{r}))')
+    hoja.write_formula(fila, 21, f'=IF(COUNT(R{r}:T{r})=0,"",AVERAGE(R{r}:T{r}))')
     return f'U{r}', f'V{r}'
 
 
@@ -734,10 +732,10 @@ def construir_comparar(L, ws, listas, hoy, inicio):
             ws.conditional_format(f'{c}{r}', {'type': 'formula', 'criteria': f'=AND(ISNUMBER({c}{r}),ISNUMBER({otro}{r}),'
                                   f'IF(cmpDir="max",{c}{r}>{otro}{r},{c}{r}<{otro}{r}))', 'format': wb.add_format({'bg_color': '#E8EEF8', 'font_color': NAVY})})
     # 3 primeros y 3 últimos días de test (dentro del rango de fechas) y progreso
-    rango = ',cmpFecha,">="&cmpDesde,cmpFecha,"<="&cmpHasta'
+    rango = '*(cmpFecha>=cmpDesde)*(cmpFecha<=cmpHasta)'
     refs = [bloque_primeros_ultimos(calc2, 1 + i, 'cmp', P, rango) for i, P in enumerate(('COMPARAR!$C$4', 'COMPARAR!$F$4'))]
     prog_f = L.fmt(bold=True, font_size=13, num_format='+0%;-0%;0%', **base)
-    for i, (et_, fmt_) in enumerate([('Media de sus 3 primeros días', fmts['v']), ('Media de sus 3 últimos días', fmts['v']),
+    for i, (et_, fmt_) in enumerate([('Media de sus 3 primeros tests', fmts['v']), ('Media de sus 3 últimos tests', fmts['v']),
                                      ('Progreso (+ = mejora)', prog_f)]):
         r = 17 + i
         ws.set_row(r, 22)
@@ -759,7 +757,7 @@ def construir_comparar(L, ws, listas, hoy, inicio):
     ws.conditional_format('C20:H20', {'type': 'cell', 'criteria': '>', 'value': 0.005, 'format': wb.add_format({'bg_color': VERDE_BG, 'font_color': VERDE})})
     ws.conditional_format('C20:H20', {'type': 'cell', 'criteria': '<', 'value': -0.005, 'format': wb.add_format({'bg_color': ROJO_BG, 'font_color': ROJO})})
     ws.merge_range('B21:H21', '«Último respecto a su mejor»: verde desde el 98 %, ámbar 95-98 %, rojo por debajo. En azul, el mejor de los dos. '
-                   'Progreso = media de los 3 últimos días de test frente a los 3 primeros (en asimetría, bajar es mejorar).',
+                   'Progreso = media de sus 3 últimos tests (intentos) frente a sus 3 primeros (en asimetría, bajar es mejorar).',
                    L.fmt(italic=True, font_color=MUTED, font_size=8))
 
     # ── Serie de la evolución (CALC2 G:I) y datos del gráfico de barras (K:M) ──
@@ -822,7 +820,7 @@ def construir_comparar(L, ws, listas, hoy, inicio):
             calc2.write_formula(r, c, f'=IFERROR(AVERAGEIFS(cmpVal,cmpPor,{P},cmpFecha,">="&$AA{r + 1},cmpFecha,"<"&$AB{r + 1},'
                                       f'cmpVal,"{NUM}",cmpCrit,cmpCV),NA())')
     calc2.write_row(4, 10, ['', 'A', 'B'])
-    for i, (et_, fila) in enumerate([('3 primeros días', 18), ('3 últimos días', 19)]):
+    for i, (et_, fila) in enumerate([('3 primeros tests', 18), ('3 últimos tests', 19)]):
         calc2.write(5 + i, 10, et_)
         calc2.write_formula(5 + i, 11, f'=IF(COMPARAR!C{fila}="",NA(),COMPARAR!C{fila})')
         calc2.write_formula(5 + i, 12, f'=IF(COMPARAR!F{fila}="",NA(),COMPARAR!F{fila})')
@@ -842,7 +840,7 @@ def construir_comparar(L, ws, listas, hoy, inicio):
     for c, color, nombre in ((11, azul, '=COMPARAR!$C$4'), (12, naranja, '=COMPARAR!$F$4')):
         pu.add_series({'name': nombre, 'categories': ['CALC2', 5, 10, 6, 10], 'values': ['CALC2', 5, c, 6, c],
                        'fill': {'color': color}, 'gap': 70, 'data_labels': {'value': True, 'font': {'size': 8}}})
-    pu.set_title({'name': 'Primeros 3 días frente a últimos 3', 'name_font': {'size': 11, 'color': NAVY, 'bold': True}})
+    pu.set_title({'name': 'Primeros 3 tests frente a últimos 3', 'name_font': {'size': 11, 'color': NAVY, 'bold': True}})
     pu.set_legend({'position': 'top', 'font': {'size': 9}})
     pu.set_y_axis({'visible': False, 'major_gridlines': {'visible': False}})
     pu.set_chartarea({'border': {'color': LINE}})
@@ -925,7 +923,7 @@ def construir_progreso(L, ws, listas, inicio):
     ws.merge_range('B1:N1', 'PROGRESO INDIVIDUAL · CADA PORTERO FRENTE A SÍ MISMO',
                    L.fmt(bold=True, font_size=18, font_color='#FFFFFF', bg_color=NAVY, valign='vcenter', indent=1))
     ws.merge_range('B2:N2', 'Elige portero y métrica, y dos periodos para compararlo consigo mismo (vacío = sin límite). '
-                   'La media por mes, los últimos 12 días de test y el progreso usan toda la temporada.',
+                   'La media por mes, los últimos 12 días de test y el progreso (3 primeros frente a 3 últimos tests) usan toda la temporada.',
                    L.fmt(italic=True, font_color=MUTED, font_size=9))
     et = L.fmt(font_color=MUTED, align='right', valign='vcenter')
     sel = L.fmt(bold=True, font_color=NAVY, bg_color='#FFF8E1', border=1, border_color=NAVY, valign='vcenter')
@@ -995,8 +993,8 @@ def construir_progreso(L, ws, listas, inicio):
     temporada = [
         ('Mejor marca', f'=IF(prgDir="max",{nz(f"MAXIFS(prgVal,{tt})")},{nz(f"MINIFS(prgVal,{tt})")})', v_f),
         ('   cuándo', f'=IF(C14="","",{nz(f"MINIFS(prgFecha,{tt},prgVal,C14)")})', L.fmt(font_color=MUTED, num_format='dd/mm/yyyy', **base)),
-        ('Media de sus 3 primeros días', f'=IF(CALC3!{pri}="","",CALC3!{pri})', v_f),
-        ('Media de sus 3 últimos días', f'=IF(CALC3!{ult}="","",CALC3!{ult})', v_f),
+        ('Media de sus 3 primeros tests', f'=IF(CALC3!{pri}="","",CALC3!{pri})', v_f),
+        ('Media de sus 3 últimos tests', f'=IF(CALC3!{ult}="","",CALC3!{ult})', v_f),
         ('Progreso (+ = mejora)', '=IF(OR(C16="",C17="",N(C16)=0,N(C17)=0),"",IF(prgDir="max",C17/C16-1,C16/C17-1))',
          L.fmt(bold=True, font_size=14, num_format='+0%;-0%;0%', **base)),
     ]
